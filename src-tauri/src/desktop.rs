@@ -145,6 +145,52 @@ pub fn initialize(app: &AppHandle) -> AppResult<()> {
             if !services::reminders::settings(db).is_ok_and(|s| s.notifications) {
                 return Ok(());
             }
+            if let Ok((rules, changed)) = services::custom_reminders::due(db, chrono::Local::now())
+            {
+                if changed {
+                    let _ = timer_app.emit("reminders-changed", ());
+                }
+                for rule in rules {
+                    let id = &rule.delivery_id;
+                    if !crate::portable::notification_delivery(&path, id, None)? {
+                        if crate::portable::notification_confirmed(&path, id)? {
+                            services::custom_reminders::delivered(
+                                db,
+                                &rule.id,
+                                chrono::Local::now(),
+                            )?;
+                            let _ = timer_app.emit("reminders-changed", ());
+                        }
+                        continue;
+                    }
+                    crate::portable::notification_delivery(&path, id, Some("intent"))?;
+                    // A stable per-occurrence identifier also allows safe retry after a failed save.
+                    let numeric_id = (uuid::Uuid::parse_str(id)
+                        .map(|id| id.as_u128() as u32)
+                        .unwrap_or(0)
+                        & 0x7fff_ffff) as i32;
+                    if crate::notifications::send(
+                        &timer_app,
+                        id,
+                        numeric_id,
+                        if rule.mode == "once" {
+                            "提醒"
+                        } else {
+                            "重复提醒"
+                        },
+                        &rule.title,
+                        None,
+                    )
+                    .is_ok()
+                    {
+                        crate::portable::notification_delivery(&path, id, Some("sent"))?;
+                        services::custom_reminders::delivered(db, &rule.id, chrono::Local::now())?;
+                        let _ = timer_app.emit("reminders-changed", ());
+                    } else {
+                        crate::portable::notification_delivery(&path, id, Some("failed"))?;
+                    }
+                }
+            }
             if let Ok(due) = services::reminders::due(db, &chrono::Utc::now().to_rfc3339()) {
                 for (numeric_id, reminder) in due {
                     if !crate::portable::notification_delivery(&path, &reminder.id, None)? {

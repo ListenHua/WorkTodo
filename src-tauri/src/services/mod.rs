@@ -17,3 +17,5 @@ pub mod code_space;
 pub mod code_directories;
 
 pub mod terminal;
+
+pub mod custom_reminders;

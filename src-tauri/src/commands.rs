@@ -831,6 +831,62 @@ pub async fn reminders_action(
     })
     .await
 }
+fn check_reminder_workspace(db: &Connection, binding_id: &str) -> AppResult<()> {
+    if services::workspace::status(db)?
+        .binding_id
+        .as_deref()
+        .unwrap_or("")
+        != binding_id
+    {
+        return Err(AppError::new(
+            "WORKSPACE_CHANGED",
+            "工作目录已切换，请重新打开提醒中心",
+        ));
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn custom_reminders_list(
+    state: State<'_, AppState>,
+    binding_id: String,
+) -> AppResult<Vec<services::custom_reminders::Rule>> {
+    blocking_read(state.db_path.clone(), move |db| {
+        check_reminder_workspace(db, &binding_id)?;
+        services::custom_reminders::list(db)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn custom_reminders_save(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    binding_id: String,
+    input: services::custom_reminders::RuleInput,
+) -> AppResult<services::custom_reminders::Rule> {
+    let saved = blocking(state.db_path.clone(), move |db| {
+        check_reminder_workspace(db, &binding_id)?;
+        services::custom_reminders::save(db, input)
+    })
+    .await?;
+    let _ = app.emit("reminders-changed", ());
+    Ok(saved)
+}
+#[tauri::command]
+pub async fn custom_reminders_action(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    binding_id: String,
+    id: String,
+    action: String,
+) -> AppResult<()> {
+    blocking(state.db_path.clone(), move |db| {
+        check_reminder_workspace(db, &binding_id)?;
+        services::custom_reminders::action(db, &id, &action)
+    })
+    .await?;
+    let _ = app.emit("reminders-changed", ());
+    Ok(())
+}
 #[tauri::command]
 pub async fn capture_clipboard(app: AppHandle) -> AppResult<crate::desktop::Capture> {
     tauri::async_runtime::spawn_blocking(move || crate::desktop::clipboard(&app))
