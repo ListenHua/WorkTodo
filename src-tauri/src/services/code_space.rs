@@ -53,10 +53,14 @@ pub struct GitCommit {
 }
 struct GitOutput {
     success: bool,
+    code: Option<i32>,
     stdout: Vec<u8>,
     stderr: String,
 }
 fn git(folder: &Path, args: &[&str]) -> AppResult<GitOutput> {
+    run_git(folder, args, false)
+}
+fn run_git(folder: &Path, args: &[&str], network: bool) -> AppResult<GitOutput> {
     let mut command = Command::new("git");
     command
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
@@ -68,6 +72,37 @@ fn git(folder: &Path, args: &[&str]) -> AppResult<GitOutput> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if network {
+        // Keep configured identities/proxies while disabling interactive authentication.
+        let ssh = std::env::var("GIT_SSH_COMMAND")
+            .ok()
+            .or_else(|| {
+                git(folder, &["config", "--get", "core.sshCommand"])
+                    .ok()
+                    .filter(|output| output.success)
+                    .map(|output| text(&output.stdout))
+            })
+            .unwrap_or_else(|| {
+                std::env::var("GIT_SSH")
+                    .map(|path| format!("'{}'", path.replace('\'', "'\\''")))
+                    .unwrap_or_else(|_| "ssh".into())
+            });
+        let options = if ssh.to_lowercase().contains("plink") {
+            " -batch"
+        } else {
+            " -o BatchMode=yes -o ConnectTimeout=5 -o ConnectionAttempts=1 -o StrictHostKeyChecking=yes"
+        };
+        command
+            .env("GIT_SSH_COMMAND", format!("{ssh}{options}"))
+            .env("GCM_INTERACTIVE", "Never")
+            .env("GIT_ASKPASS", "")
+            .env("SSH_ASKPASS_REQUIRE", "never");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -96,6 +131,22 @@ fn git(folder: &Path, args: &[&str]) -> AppResult<GitOutput> {
                 thread::sleep(Duration::from_millis(20));
             }
             _ => {
+                #[cfg(unix)]
+                unsafe {
+                    // Git's SSH/HTTP children must close their inherited output pipes too.
+                    libc::kill(-(child.id() as i32), libc::SIGKILL);
+                }
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    let _ = Command::new("taskkill")
+                        .args(["/F", "/T", "/PID", &child.id().to_string()])
+                        .creation_flags(0x08000000)
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 break Err(AppError::new("GIT_TIMEOUT", "Git 状态读取超时，请稍后刷新"));
@@ -113,6 +164,7 @@ fn git(folder: &Path, args: &[&str]) -> AppResult<GitOutput> {
     }
     Ok(GitOutput {
         success: status.success(),
+        code: status.code(),
         stdout,
         stderr,
     })
@@ -337,6 +389,145 @@ pub fn inspect(folder: &Path) -> AppResult<GitInfo> {
             }
         }
     }
+    Ok(info)
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteGitInfo {
+    pub state: String,
+    pub branch: String,
+    pub remote: String,
+    pub checked_at: String,
+}
+fn branch_identity(folder: &Path) -> AppResult<(String, String)> {
+    let branch = git(folder, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
+    let head = git(folder, &["rev-parse", "--verify", "HEAD"])?;
+    Ok((
+        if branch.success {
+            text(&branch.stdout)
+        } else {
+            String::new()
+        },
+        if head.success {
+            text(&head.stdout)
+        } else {
+            String::new()
+        },
+    ))
+}
+pub fn check_remote(folder: &Path) -> AppResult<RemoteGitInfo> {
+    let (branch, head) = branch_identity(folder)?;
+    let mut info = RemoteGitInfo {
+        checked_at: chrono::Utc::now().to_rfc3339(),
+        ..Default::default()
+    };
+    if branch.is_empty() {
+        info.state = "detached".into();
+        return Ok(info);
+    }
+    let remote = git(
+        folder,
+        &["config", "--get", &format!("branch.{branch}.remote")],
+    )?;
+    let merge = git(
+        folder,
+        &["config", "--get", &format!("branch.{branch}.merge")],
+    )?;
+    let remote = text(&remote.stdout);
+    let merge = text(&merge.stdout);
+    if remote.is_empty() || !merge.starts_with("refs/heads/") {
+        info.state = "untracked".into();
+        return Ok(info);
+    }
+    info.branch = merge.trim_start_matches("refs/heads/").into();
+    info.remote = remote.clone();
+    if remote == "." {
+        info.state = "local".into();
+        return Ok(info);
+    }
+    // ls-remote only reads advertised references; it never fetches objects or updates refs.
+    let output = run_git(
+        folder,
+        &[
+            "-c",
+            "credential.interactive=false",
+            "-c",
+            "core.askPass=",
+            "-c",
+            "http.lowSpeedLimit=1",
+            "-c",
+            "http.lowSpeedTime=8",
+            "ls-remote",
+            "--exit-code",
+            "--refs",
+            "--",
+            &remote,
+            &merge,
+        ],
+        true,
+    )
+    .map_err(|error| {
+        if error.code == "GIT_TIMEOUT" {
+            AppError::new("GIT_REMOTE_TIMEOUT", "远程检查超时，请稍后重试")
+        } else {
+            error
+        }
+    })?;
+    let current = branch_identity(folder)?;
+    let current_remote = git(
+        folder,
+        &["config", "--get", &format!("branch.{branch}.remote")],
+    )?;
+    let current_merge = git(
+        folder,
+        &["config", "--get", &format!("branch.{branch}.merge")],
+    )?;
+    if current != (branch, head.clone())
+        || text(&current_remote.stdout) != remote
+        || text(&current_merge.stdout) != merge
+    {
+        return Err(AppError::new(
+            "GIT_BRANCH_CHANGED",
+            "当前分支或跟踪设置已变化，请刷新 Git 状态",
+        ));
+    }
+    if output.code == Some(2) {
+        info.state = "missing".into();
+        return Ok(info);
+    }
+    if !output.success {
+        // Git stderr may contain credentials or private URLs; keep the UI error generic.
+        return Err(AppError::new(
+            "GIT_REMOTE_FAILED",
+            "无法检查远程分支，请检查网络与仓库访问权限后重试",
+        ));
+    }
+    let remote_head = text(&output.stdout)
+        .lines()
+        .find_map(|line| {
+            let (hash, name) = line.split_once('\t')?;
+            (name == merge
+                && matches!(hash.len(), 40 | 64)
+                && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| hash.to_owned())
+        })
+        .ok_or_else(|| AppError::new("GIT_REMOTE_FAILED", "远程分支返回了无效状态，请稍后重试"))?;
+    info.state = if remote_head == head {
+        "synced"
+    } else if !head.is_empty()
+        && git(
+            folder,
+            &["merge-base", "--is-ancestor", &remote_head, &head],
+        )?
+        .success
+    {
+        "local_ahead"
+    } else {
+        "changed"
+    }
+    .into();
+    info.checked_at = chrono::Utc::now().to_rfc3339();
     Ok(info)
 }
 

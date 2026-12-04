@@ -5,7 +5,7 @@ import { reactive, watch } from 'vue'
 import { codeApi } from '../services/code-space'
 import { desktop } from '../services/api'
 import { errorMessage } from '../shared/domain'
-import type { CodeProgress, GitInfo, SpaceUsage } from '../shared/code-space'
+import type { CodeProgress, GitInfo, RemoteGitInfo, SpaceUsage } from '../shared/code-space'
 import { useWorkspaceStore } from './workspace'
 interface CodeEntry {
   projectId: string
@@ -13,6 +13,11 @@ interface CodeEntry {
   path: string
   git: GitInfo | null
   usage: SpaceUsage | null
+  remote: RemoteGitInfo | null
+  remoteLoading: boolean
+  remoteError: string
+  remoteCheckedAt: number
+  remoteContext: string
   gitLoading: boolean
   scanning: boolean
   canceling: boolean
@@ -27,6 +32,10 @@ export const useCodeSpaceStore = defineStore('code-space', () => {
   const entries = reactive<Record<string, CodeEntry>>({})
   const scans = new Map<string, { item: CodeEntry; promise: Promise<void> }>()
   const inspections = new Map<string, { item: CodeEntry; promise: Promise<void> }>()
+  const remoteInspections = new Map<
+    string,
+    { item: CodeEntry; context: string; promise: Promise<void> }
+  >()
   const key = (projectId: string, codeId: string) => `${projectId}:${codeId}`
   function directoryPath(projectId: string, codeId: string) {
     return workspace.projects
@@ -46,6 +55,11 @@ export const useCodeSpaceStore = defineStore('code-space', () => {
       path,
       git: null,
       usage: null,
+      remote: null,
+      remoteLoading: false,
+      remoteError: '',
+      remoteCheckedAt: 0,
+      remoteContext: '',
       gitLoading: false,
       scanning: false,
       canceling: false,
@@ -57,12 +71,12 @@ export const useCodeSpaceStore = defineStore('code-space', () => {
     return entries[id]!
   }
   const alive = (item: CodeEntry) => entries[key(item.projectId, item.codeId)] === item
-  async function inspect(projectId: string, codeId: string): Promise<void> {
+  async function inspect(projectId: string, codeId: string, forceRemote = false): Promise<void> {
     const item = entry(projectId, codeId)
     const id = key(projectId, codeId)
     const previous = inspections.get(id)
     if (previous?.item === item) return previous.promise
-    const promise = runInspect(item)
+    const promise = runInspect(item, forceRemote)
     inspections.set(id, { item, promise })
     try {
       await promise
@@ -70,7 +84,7 @@ export const useCodeSpaceStore = defineStore('code-space', () => {
       if (inspections.get(id)?.promise === promise) inspections.delete(id)
     }
   }
-  async function runInspect(item: CodeEntry) {
+  async function runInspect(item: CodeEntry, forceRemote: boolean) {
     item.gitLoading = true
     item.gitError = ''
     try {
@@ -79,11 +93,77 @@ export const useCodeSpaceStore = defineStore('code-space', () => {
         item.codeId,
         workspace.status.bindingId || '',
       )
-      if (alive(item)) item.git = info
+      if (alive(item)) {
+        item.git = info
+        if (info.state === 'ready') void checkRemote(item.projectId, item.codeId, forceRemote)
+        else {
+          item.remote = null
+          item.remoteError = ''
+          item.remoteCheckedAt = 0
+          item.remoteContext = ''
+        }
+      }
     } catch (error) {
       if (alive(item)) item.gitError = errorMessage(error)
     } finally {
       item.gitLoading = false
+    }
+  }
+  function remoteContext(item: CodeEntry) {
+    return JSON.stringify([
+      item.git?.state,
+      item.git?.branch,
+      item.git?.upstream,
+      item.git?.commit?.hash,
+    ])
+  }
+  async function checkRemote(projectId: string, codeId: string, force = false): Promise<void> {
+    const item = entry(projectId, codeId),
+      id = key(projectId, codeId)
+    if (item.git?.state !== 'ready') return
+    const context = remoteContext(item)
+    if (item.remoteContext !== context) {
+      item.remote = null
+      item.remoteError = ''
+    }
+    const previous = remoteInspections.get(id)
+    if (previous?.item === item) {
+      await previous.promise
+      if (alive(item) && context !== previous.context) return checkRemote(projectId, codeId, force)
+      return
+    }
+    if (!force && item.remoteContext === context && Date.now() - item.remoteCheckedAt < 60_000)
+      return
+    const promise = runRemote(item, context)
+    remoteInspections.set(id, { item, context, promise })
+    try {
+      await promise
+    } finally {
+      if (remoteInspections.get(id)?.promise === promise) remoteInspections.delete(id)
+    }
+  }
+  async function runRemote(item: CodeEntry, context: string) {
+    if (item.remoteContext !== context) {
+      item.remote = null
+      item.remoteCheckedAt = 0
+    }
+    item.remoteLoading = true
+    item.remoteError = ''
+    try {
+      const status = await codeApi.checkRemote(
+        item.projectId,
+        item.codeId,
+        workspace.status.bindingId || '',
+      )
+      if (alive(item) && remoteContext(item) === context) item.remote = status
+    } catch (error) {
+      if (alive(item) && remoteContext(item) === context) item.remoteError = errorMessage(error)
+    } finally {
+      if (alive(item) && remoteContext(item) === context) {
+        item.remoteContext = context
+        item.remoteCheckedAt = Date.now()
+      }
+      item.remoteLoading = false
     }
   }
   async function scan(projectId: string, codeId: string): Promise<void> {
@@ -186,5 +266,15 @@ export const useCodeSpaceStore = defineStore('code-space', () => {
     const project = workspace.projects.find((p) => p.id === projectId)
     if (project) project.codeDirectories = records
   }
-  return { selected, entries, entry, inspect, scan, cancel, saveDirectory, removeDirectory }
+  return {
+    selected,
+    entries,
+    entry,
+    inspect,
+    checkRemote,
+    scan,
+    cancel,
+    saveDirectory,
+    removeDirectory,
+  }
 })

@@ -10,7 +10,13 @@ import { desktop } from '../services/api'
 import { codeApi } from '../services/code-space'
 import { openProjectLink } from '../services/project-links'
 import { errorMessage } from '../shared/domain'
-import { codeDate, formatCodeSize, gitChangeLabel, remoteWebUrl } from '../shared/code-space'
+import {
+  codeDate,
+  formatCodeSize,
+  gitChangeLabel,
+  remoteGitLabel,
+  remoteWebUrl,
+} from '../shared/code-space'
 import AppIcon from './AppIcon.vue'
 import IconHint from './IconHint.vue'
 import CodeStatus from './CodeStatus.vue'
@@ -103,107 +109,114 @@ onBeforeUnmount(() => code.cancel(props.projectId, props.codeId))
 </script>
 <template>
   <section class="project-code" aria-label="项目代码空间">
-    <section v-if="git?.state !== 'missing'" class="code-section" aria-label="代码空间占用">
+    <section class="code-section" aria-label="代码空间占用">
       <div class="code-section-heading">
         <h3>{{ directoryName }}</h3>
         <div class="project-code-actions">
-          <IconHint text="打开文件夹">
+          <slot name="directory-actions" />
+          <template v-if="git?.state !== 'missing'">
+            <IconHint text="打开文件夹">
+              <NButton
+                quaternary
+                circle
+                size="small"
+                aria-label="打开文件夹"
+                :disabled="!desktop || !workspace.status.available"
+                @click="
+                  perform(() =>
+                    codeApi.openDirectory(projectId, codeId, workspace.status.bindingId || ''),
+                  )
+                "
+              >
+                <template #icon><AppIcon name="folder" :size="18" /></template>
+              </NButton>
+            </IconHint>
             <NButton
-              quaternary
-              circle
-              size="small"
-              aria-label="打开文件夹"
-              :disabled="!desktop || !workspace.status.available"
-              @click="
-                perform(() =>
-                  codeApi.openDirectory(projectId, codeId, workspace.status.bindingId || ''),
-                )
+              v-if="item.scanning"
+              :disabled="item.canceling"
+              @click="code.cancel(projectId, codeId)"
+              >{{ item.canceling ? '正在取消…' : '取消统计' }}</NButton
+            >
+            <IconHint v-else :text="usage ? '重新统计' : '统计体积'">
+              <NButton
+                quaternary
+                circle
+                size="small"
+                :aria-label="usage ? '重新统计' : '统计体积'"
+                :disabled="!desktop || !workspace.status.available"
+                @click="code.scan(projectId, codeId)"
+              >
+                <template #icon><AppIcon name="refresh" :size="18" /></template>
+              </NButton>
+            </IconHint>
+            <NButton
+              :disabled="
+                !desktop ||
+                !workspace.status.available ||
+                !!workspace.status.readOnly ||
+                item.scanning ||
+                !usage?.dependencies.length
               "
+              @click="cleanupVisible = true"
+              >清理依赖</NButton
             >
-              <template #icon><AppIcon name="folder" :size="18" /></template>
-            </NButton>
-          </IconHint>
-          <NButton
-            v-if="item.scanning"
-            :disabled="item.canceling"
-            @click="code.cancel(projectId, codeId)"
-            >{{ item.canceling ? '正在取消…' : '取消统计' }}</NButton
-          >
-          <IconHint v-else :text="usage ? '重新统计' : '统计体积'">
-            <NButton
-              quaternary
-              circle
-              size="small"
-              :aria-label="usage ? '重新统计' : '统计体积'"
-              :disabled="!desktop || !workspace.status.available"
-              @click="code.scan(projectId, codeId)"
-            >
-              <template #icon><AppIcon name="refresh" :size="18" /></template>
-            </NButton>
-          </IconHint>
-          <NButton
-            :disabled="
-              !desktop ||
-              !workspace.status.available ||
-              !!workspace.status.readOnly ||
-              item.scanning ||
-              !usage?.dependencies.length
-            "
-            @click="cleanupVisible = true"
-            >清理依赖</NButton
-          >
+          </template>
         </div>
       </div>
-      <div v-if="item.scanning" class="code-scan-progress" role="status" aria-live="polite">
-        正在统计
-        {{
-          item.progress
-            ? `${item.progress.files} 个文件 · ${formatCodeSize(item.progress.bytes)}`
-            : '代码目录…'
-        }}<span v-if="item.progress?.current" class="muted">{{ item.progress.current }}</span>
-      </div>
-      <p v-if="item.sizeError" class="form-error" role="alert">{{ item.sizeError }}</p>
-      <template v-if="usage">
-        <div class="code-size-summary">
-          <div>
-            <span>代码总计</span><strong>{{ formatCodeSize(usage.bytes) }}</strong>
-          </div>
-          <div>
-            <span>依赖目录</span><strong>{{ formatCodeSize(usage.dependencyBytes) }}</strong>
-          </div>
-          <div>
-            <span>其他文件</span
-            ><strong>{{ formatCodeSize(Math.max(0, usage.bytes - usage.dependencyBytes)) }}</strong>
-          </div>
+      <template v-if="git?.state !== 'missing'">
+        <div v-if="item.scanning" class="code-scan-progress" role="status" aria-live="polite">
+          正在统计
+          {{
+            item.progress
+              ? `${item.progress.files} 个文件 · ${formatCodeSize(item.progress.bytes)}`
+              : '代码目录…'
+          }}<span v-if="item.progress?.current" class="muted">{{ item.progress.current }}</span>
         </div>
-        <div
-          class="code-usage-bar"
-          role="img"
-          :aria-label="`依赖占比 ${Math.round(dependencyPercent)}%`"
-        >
-          <span :style="{ width: `${dependencyPercent}%` }"></span>
-        </div>
-        <p class="muted code-note">
-          {{ usage.files }} 个文件 · {{ codeDate(usage.scannedAt) }} 统计 ·
-          体积为估算值，不跟随符号链接
+        <p v-if="item.sizeError" class="form-error" role="alert">{{ item.sizeError }}</p>
+        <template v-if="usage">
+          <div class="code-size-summary">
+            <div>
+              <span>代码总计</span><strong>{{ formatCodeSize(usage.bytes) }}</strong>
+            </div>
+            <div>
+              <span>依赖目录</span><strong>{{ formatCodeSize(usage.dependencyBytes) }}</strong>
+            </div>
+            <div>
+              <span>其他文件</span
+              ><strong>{{
+                formatCodeSize(Math.max(0, usage.bytes - usage.dependencyBytes))
+              }}</strong>
+            </div>
+          </div>
+          <div
+            class="code-usage-bar"
+            role="img"
+            :aria-label="`依赖占比 ${Math.round(dependencyPercent)}%`"
+          >
+            <span :style="{ width: `${dependencyPercent}%` }"></span>
+          </div>
+          <p class="muted code-note">
+            {{ usage.files }} 个文件 · {{ codeDate(usage.scannedAt) }} 统计 ·
+            体积为估算值，不跟随符号链接
+          </p>
+          <div v-if="usage.directories.length" class="code-directory-list">
+            <div v-for="directory in usage.directories" :key="directory.name">
+              <span>{{ directory.name }}</span><span class="muted">{{
+                formatCodeSize(directory.bytes)
+              }}</span>
+            </div>
+          </div>
+          <div v-if="usage.warnings.length" class="code-scan-warnings" role="status">
+            <p>以下内容未能完整统计，当前显示已读取的体积：</p>
+            <p v-for="warning in usage.warnings" :key="warning">{{ warning }}</p>
+          </div>
+          <p v-if="!usage.dependencies.length" class="muted code-note">未检测到依赖目录。</p>
+        </template>
+        <NSkeleton v-else-if="item.scanning" text :height="70" />
+        <p v-else class="muted code-note">
+          {{ desktop ? '尚未统计代码体积，点击统计体积开始。' : '请在桌面端统计代码目录体积。' }}
         </p>
-        <div v-if="usage.directories.length" class="code-directory-list">
-          <div v-for="directory in usage.directories" :key="directory.name">
-            <span>{{ directory.name }}</span><span class="muted">{{
-              formatCodeSize(directory.bytes)
-            }}</span>
-          </div>
-        </div>
-        <div v-if="usage.warnings.length" class="code-scan-warnings" role="status">
-          <p>以下内容未能完整统计，当前显示已读取的体积：</p>
-          <p v-for="warning in usage.warnings" :key="warning">{{ warning }}</p>
-        </div>
-        <p v-if="!usage.dependencies.length" class="muted code-note">未检测到依赖目录。</p>
       </template>
-      <NSkeleton v-else-if="item.scanning" text :height="70" />
-      <p v-else class="muted code-note">
-        {{ desktop ? '尚未统计代码体积，点击统计体积开始。' : '请在桌面端统计代码目录体积。' }}
-      </p>
     </section>
     <section v-if="git?.state !== 'missing'" class="code-section" aria-label="Git 变动文件">
       <div class="code-section-heading">
@@ -219,7 +232,7 @@ onBeforeUnmount(() => code.cancel(props.projectId, props.codeId))
             :aria-busy="item.gitLoading"
             :loading="item.gitLoading"
             :disabled="!workspace.status.available"
-            @click="code.inspect(projectId, codeId)"
+            @click="code.inspect(projectId, codeId, true)"
           >
             <template #icon><AppIcon name="refresh" :size="18" /></template>
           </NButton>
@@ -312,22 +325,50 @@ onBeforeUnmount(() => code.cancel(props.projectId, props.codeId))
           </dd>
           <dd v-else class="muted">尚无提交</dd>
         </div>
-        <div>
-          <dt>跟踪分支</dt>
+        <div class="code-remote-fact">
+          <dt>远程状态</dt>
           <dd>
-            {{ git.upstream || '未设置'
-            }}<span v-if="git.upstream" class="muted code-sync">{{
-              git.ahead || git.behind
-                ? `领先 ${git.ahead} 次提交 · 落后 ${git.behind} 次提交`
-                : '与本地远程记录一致'
-            }}</span>
+            <div class="code-remote-status">
+              <span
+                role="status"
+                aria-live="polite"
+                :class="{
+                  'remote-changed': !item.remoteError && item.remote?.state === 'changed',
+                  'remote-failed': !!item.remoteError || item.remote?.state === 'missing',
+                }"
+                >{{
+                  item.remoteLoading
+                    ? '检查中…'
+                    : item.remoteError
+                      ? '检查失败'
+                      : remoteGitLabel(item.remote)
+                }}</span
+              >
+              <NButton
+                quaternary
+                circle
+                size="small"
+                aria-label="检查远程分支状态"
+                :loading="item.remoteLoading"
+                :disabled="!desktop || !workspace.status.available"
+                @click="code.checkRemote(projectId, codeId, true)"
+                ><template #icon><AppIcon name="refresh" :size="16" /></template
+              ></NButton>
+              <span
+                v-if="item.remote?.checkedAt && !item.remoteLoading"
+                class="muted code-remote-time"
+                >{{ codeDate(item.remote.checkedAt) }} 检查</span
+              >
+            </div>
+            <p v-if="item.remoteError" class="muted code-note" role="status">
+              {{ item.remoteError }}
+            </p>
           </dd>
         </div>
       </dl>
       <p v-if="git.scope" class="muted code-note">
         当前代码目录位于父级仓库，变动列表仅统计本代码目录。
       </p>
-      <p v-if="git.upstream" class="muted code-note">同步情况依据本地记录，未自动连接远程仓库。</p>
       <div class="code-remote-heading">
         <h3>Git 地址</h3>
         <NSelect
@@ -375,6 +416,35 @@ onBeforeUnmount(() => code.cancel(props.projectId, props.codeId))
   align-items: center;
   gap: 16px;
   flex-wrap: wrap;
+}
+.code-remote-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+}
+.code-facts > .code-remote-fact {
+  align-items: center;
+}
+.code-remote-fact dd {
+  flex: 1;
+  min-width: 0;
+}
+.code-remote-time {
+  font-size: 12px;
+}
+.remote-changed {
+  color: #c16b15;
+}
+.remote-failed {
+  color: #e24b4b;
+}
+:global(.dark) .remote-changed {
+  color: #eda255;
+}
+:global(.dark) .remote-failed {
+  color: #ff8a8a;
 }
 .project-code-actions {
   margin-left: auto;
@@ -428,8 +498,7 @@ onBeforeUnmount(() => code.cancel(props.projectId, props.codeId))
   margin-right: 10px;
   font-family: monospace;
 }
-.code-commit-time,
-.code-sync {
+.code-commit-time {
   display: inline-block;
   margin-left: 14px;
   font-size: 12px;

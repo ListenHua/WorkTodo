@@ -25,6 +25,24 @@ export interface GitInfo {
   remotes: GitRemote[]
   commit: { hash: string; subject: string; time: string } | null
 }
+export interface RemoteGitInfo {
+  state: 'synced' | 'changed' | 'local_ahead' | 'missing' | 'untracked' | 'detached' | 'local'
+  branch: string
+  remote: string
+  checkedAt: string
+}
+export function remoteGitLabel(info: RemoteGitInfo | null) {
+  if (!info) return '尚未检查'
+  return {
+    synced: '与远程一致',
+    changed: '远程有变动',
+    local_ahead: '本地有未推送提交',
+    missing: '远程分支不存在',
+    untracked: '未设置跟踪分支',
+    detached: '当前未处于分支',
+    local: '跟踪本地分支',
+  }[info.state]
+}
 export interface Dependency {
   path: string
   bytes: number

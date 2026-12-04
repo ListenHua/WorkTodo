@@ -1341,6 +1341,22 @@ pub async fn code_inspect(
 }
 
 #[tauri::command]
+pub async fn code_check_remote(
+    state: State<'_, AppState>,
+    project_id: String,
+    code_id: String,
+    binding_id: String,
+) -> AppResult<services::code_space::RemoteGitInfo> {
+    let folder = blocking_read(state.db_path.clone(), move |db| {
+        code_folder(db, &project_id, &code_id, &binding_id, false)
+    })
+    .await?;
+    tauri::async_runtime::spawn_blocking(move || services::code_space::check_remote(&folder))
+        .await
+        .map_err(|_| AppError::new("WORKER_ERROR", "远程分支状态读取中断"))?
+}
+
+#[tauri::command]
 pub async fn code_scan(
     state: State<'_, AppState>,
     project_id: String,

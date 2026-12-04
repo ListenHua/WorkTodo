@@ -133,6 +133,7 @@ pub fn run() {
             commands::code_open_directory,
             commands::code_open_terminal,
             commands::code_inspect,
+            commands::code_check_remote,
             commands::code_scan,
             commands::code_cancel_scan,
             commands::code_clean,

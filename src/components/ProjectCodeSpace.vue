@@ -104,32 +104,20 @@ function onTabKeydown(event: KeyboardEvent, id: string) {
           :tabindex="selectedId === directory.id ? 0 : -1"
           @keydown="onTabKeydown($event, directory.id)"
         >
-          <span class="code-directory-label">
-            <span>{{ directory.name }}</span>
-            <span class="code-directory-actions" @mousedown.stop @keydown.stop>
-              <button
-                type="button"
-                class="icon-button code-directory-action"
-                :aria-label="`编辑代码目录：${directory.name}`"
-                :disabled="disabled"
-                @click.stop="open('edit', directory)"
-              >
-                <AppIcon name="edit" :size="16" />
-              </button>
-              <button
-                type="button"
-                class="icon-button code-directory-action code-directory-delete"
-                :aria-label="`删除代码关联：${directory.name}`"
-                :disabled="disabled"
-                @click.stop="open('delete', directory)"
-              >
-                <AppIcon name="delete" :size="16" />
-              </button>
-            </span>
-          </span>
+          {{ directory.name }}
         </NTab>
       </NTabs>
-      <NButton :disabled="disabled" @click="open('add')">关联代码</NButton>
+      <NButton
+        circle
+        size="small"
+        color="#000000"
+        text-color="#FFFFFF"
+        aria-label="关联代码"
+        :disabled="disabled"
+        @click="open('add')"
+      >
+        <template #icon><AppIcon name="plus" :size="18" /></template>
+      </NButton>
     </div>
     <EmptyState
       v-if="!directories.length"
@@ -140,6 +128,36 @@ function onTabKeydown(event: KeyboardEvent, id: string) {
       @action="open('add')"
     />
     <template v-else-if="selected">
+      <CodeDirectoryDetails
+        :key="`${projectId}:${selected.id}:${selected.path}`"
+        :project-id="projectId"
+        :code-id="selected.id"
+        :code-path="selected.path"
+      >
+        <template #directory-actions>
+          <NButton
+            quaternary
+            circle
+            size="small"
+            :aria-label="`编辑代码目录：${selected.name}`"
+            :disabled="disabled"
+            @click="open('edit')"
+          >
+            <template #icon><AppIcon name="edit" :size="18" /></template>
+          </NButton>
+          <NButton
+            quaternary
+            circle
+            size="small"
+            class="code-directory-delete"
+            :aria-label="`删除代码关联：${selected.name}`"
+            :disabled="disabled"
+            @click="open('delete')"
+          >
+            <template #icon><AppIcon name="delete" :size="18" /></template>
+          </NButton>
+        </template>
+      </CodeDirectoryDetails>
       <EmptyState
         v-if="missing"
         compact
@@ -148,12 +166,6 @@ function onTabKeydown(event: KeyboardEvent, id: string) {
         action-label="点击重新选择"
         :disabled="disabled"
         @action="open('edit')"
-      />
-      <CodeDirectoryDetails
-        :key="`${projectId}:${selected.id}:${selected.path}`"
-        :project-id="projectId"
-        :code-id="selected.id"
-        :code-path="selected.path"
       />
     </template>
     <CodeDirectoryDialog
@@ -179,45 +191,11 @@ function onTabKeydown(event: KeyboardEvent, id: string) {
   flex: 1;
   min-width: 0;
 }
-.code-directory-label,
-.code-directory-actions {
-  display: inline-flex;
-  align-items: center;
-}
-.code-directory-label {
-  gap: 8px;
-}
-.code-directory-actions {
-  flex: none;
-  gap: 2px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease;
-}
-.code-directory-tabs :deep(.n-tabs-tab:hover) .code-directory-actions,
-.code-directory-tabs :deep(.n-tabs-tab:focus-within) .code-directory-actions {
-  opacity: 1;
-  pointer-events: auto;
-}
-.code-directory-action {
-  width: 24px;
-  height: 24px;
-  color: var(--muted);
-}
-.code-directory-action:hover {
-  color: var(--text);
-}
 .code-directory-delete:hover {
   color: var(--danger);
 }
-.code-directory-action:focus-visible,
 .code-directory-tabs :deep(.n-tabs-tab:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .code-directory-actions {
-    transition: none;
-  }
 }
 </style>

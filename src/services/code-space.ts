@@ -6,6 +6,7 @@ import type {
   CodeProgress,
   Dependency,
   GitInfo,
+  RemoteGitInfo,
   SpaceUsage,
 } from '../shared/code-space'
 function channel(onProgress: (value: CodeProgress) => void) {
@@ -60,6 +61,10 @@ export const codeApi = {
         commit: null,
       }
     return invoke('code_inspect', { projectId, codeId, bindingId })
+  },
+  async checkRemote(projectId: string, codeId: string, bindingId: string): Promise<RemoteGitInfo> {
+    if (!desktop) throw new Error('请在桌面端查看远程分支状态')
+    return invoke('code_check_remote', { projectId, codeId, bindingId })
   },
   async scan(
     projectId: string,
