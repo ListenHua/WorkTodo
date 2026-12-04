@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { compareTaskPriority } from '../shared/task-priority'
+import { compareProjectTasks } from '../shared/task-priority'
 import IconHint from '../components/IconHint.vue'
 import { useAppMessage } from '../composables/useAppMessage'
 import { useModalState } from '../composables/useModalState'
@@ -242,7 +242,7 @@ function focusTab(view: 'tasks' | 'code' | 'files' | 'links') {
 const projectTasks = computed(() =>
   workspace.tasks
     .filter((t) => !t.deletedAt && t.projectId === selected.value?.id)
-    .sort(compareTaskPriority),
+    .sort(compareProjectTasks),
 )
 </script>
 <template>

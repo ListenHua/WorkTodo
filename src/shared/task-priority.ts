@@ -14,3 +14,7 @@ export function compareTaskPriority(a: Task, b: Task): number {
     a.id.localeCompare(b.id)
   )
 }
+
+export function compareProjectTasks(a: Task, b: Task): number {
+  return Number(a.status === 'done') - Number(b.status === 'done') || compareTaskPriority(a, b)
+}
