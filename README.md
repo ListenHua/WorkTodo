@@ -27,7 +27,7 @@ WorkTodo 是面向 macOS 和 Windows 的本地项目与待办应用，无需账�
 
 显示或隐藏窗口快捷键会在主窗口处于前台时隐藏窗口；使用其他窗口，或主窗口已最小化、隐藏时，会呼出并聚焦主窗口。
 
-应用内按 `Ctrl + F`（macOS 也支持 `Command + F`）呼出全局搜索，按 `Alt + Shift + N` 新建笔记。项目详情中创建的笔记默认关联当前项目；笔记编辑器支持 `Ctrl / Command + Enter` 保存。笔记随工作目录的 `config.json` 一起保存。
+应用内按 `Ctrl + F`（macOS 也支持 `Command + F`）呼出全局搜索，按 `Control + Command + X`（macOS）或 `Ctrl + Alt + X`（Windows）快捷添加笔记。项目详情中创建的笔记默认关联当前项目；笔记编辑器支持 `Ctrl / Command + Enter` 保存。笔记随工作目录的 `config.json` 一起保存。
 
 ## 界面开发规范
 
