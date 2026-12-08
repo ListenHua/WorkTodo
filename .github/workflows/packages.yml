@@ -2,6 +2,10 @@ name: Build desktop packages
 on:
   workflow_dispatch:
     inputs:
+      sign_macos:
+        description: macOS 使用 Developer ID 签名和 Apple 公证（关闭后仅生成需手动信任的内部测试包）
+        type: boolean
+        default: true
       create_draft:
         description: 同时创建发布草稿（不公开发布）
         type: boolean
@@ -48,7 +52,24 @@ jobs:
       - name: Check native code
         run: pnpm rust:lint
       - name: Build and verify internal test packages
+        if: ${{ runner.os != 'macOS' || !inputs.sign_macos }}
         run: pnpm package:build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --no-sign --ci
+      - name: Build and verify notarized macOS packages
+        if: ${{ runner.os == 'macOS' && inputs.sign_macos }}
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          node --input-type=module -e '
+            const names = ["APPLE_CERTIFICATE", "APPLE_CERTIFICATE_PASSWORD"];
+            const missing = names.filter(name => !process.env[name]?.trim());
+            if (missing.length) { console.error("缺少 GitHub Secrets：" + missing.join("、")); process.exit(1); }
+          '
+          pnpm package:build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --require-macos-notarization --ci
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-${{ matrix.target }}

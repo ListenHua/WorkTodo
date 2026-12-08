@@ -5,7 +5,7 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { gitInfo, readRepository, root } from './lib/release.mjs'
 import { installerFiles, reportPackages, targetInfo } from './lib/packages.mjs'
-import { verifyMacApplication } from './lib/macos-signing.mjs'
+import { prepareMacSigning, verifyMacApplication } from './lib/macos-signing.mjs'
 
 const args = process.argv.slice(2)
 function option(name) {
@@ -26,6 +26,7 @@ try {
     ['--runner', 1],
     ['--release-type', 1],
     ['--no-sign', 0],
+    ['--require-macos-notarization', 0],
     ['--ci', 0],
   ])
   for (let index = 0; index < args.length; index++) {
@@ -49,12 +50,19 @@ try {
     throw new Error('发布类型仅支持 internal 或 stable')
   if (releaseType === 'stable' && (!source.revision || source.dirty || args.includes('--no-sign')))
     throw new Error('正式构建需要已提交且干净的工作区，并启用代码签名')
-  // macOS still needs a sealed app bundle when no Developer ID is configured.
-  // Let Tauri sign before creating the DMG so the mounted app has the same signature.
-  if (os === 'macos' && releaseType === 'internal') {
-    if (args.includes('--no-sign')) env.APPLE_SIGNING_IDENTITY = '-'
-    else env.APPLE_SIGNING_IDENTITY ??= '-'
-  }
+  if (os !== 'macos' && args.includes('--require-macos-notarization'))
+    throw new Error('--require-macos-notarization 仅支持 macOS 构建')
+  // Tauri signs, notarizes and staples the app before producing distribution packages.
+  const requireNotarization =
+    os === 'macos' &&
+    prepareMacSigning(env, {
+      required: releaseType === 'stable' || args.includes('--require-macos-notarization'),
+      disabled: args.includes('--no-sign'),
+    })
+  if (os === 'macos' && !requireNotarization)
+    console.warn(
+      '当前为未验证 Apple 公证的内部构建，安装或更新时仍可能需要到“隐私与安全性”中手动允许。',
+    )
   // Keep the Finder layout even with --ci / CI, which otherwise skips the
   // background and icon positioning and leaves Applications sorted first.
   if (os === 'macos') env.TAURI_BUNDLER_DMG_IGNORE_CI = 'true'
@@ -82,6 +90,7 @@ try {
   const startedAt = new Date().toISOString()
   const forwarded = args.filter(
     (arg, index) =>
+      arg !== '--require-macos-notarization' &&
       arg !== '--release-type' &&
       args[index - 1] !== '--release-type' &&
       !(os === 'macos' && arg === '--no-sign'),
@@ -107,6 +116,7 @@ try {
     if (apps.length !== 1) throw new Error('Mac 构建必须包含唯一 .app')
     signature = verifyMacApplication(join(bundleRoot, 'macos', apps[0]), {
       requireDeveloperId: releaseType === 'stable',
+      requireNotarization,
     })
     for (const dmg of (await installerFiles(bundleRoot)).filter((file) => file.endsWith('.dmg')))
       execFileSync('hdiutil', ['verify', dmg], { stdio: 'pipe' })

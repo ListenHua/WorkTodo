@@ -16,6 +16,7 @@
     "desktop:dev": "node scripts/desktop.mjs dev",
     "desktop:build": "node scripts/build-package.mjs",
     "build:mac": "node scripts/build-package.mjs --bundles app,dmg",
+    "build:mac:signed": "node scripts/build-package.mjs --bundles app,dmg --require-macos-notarization",
     "build:windows": "node scripts/build-windows.mjs",
     "rust:check": "node scripts/desktop.mjs cargo check --manifest-path src-tauri/Cargo.toml --locked",
     "check": "pnpm typecheck && pnpm build",

@@ -47,6 +47,7 @@
     "macOS": {
       "infoPlist": "Info.plist",
       "minimumSystemVersion": "10.15",
+      "hardenedRuntime": true,
       "dmg": {
         "background": "dmg/background.png",
         "windowSize": {
