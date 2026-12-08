@@ -716,6 +716,7 @@ pub fn delete(connection: &mut Connection, id: &str) -> AppResult<()> {
         params![id, Utc::now().to_rfc3339()],
     )?;
     transaction.execute("DELETE FROM project_files WHERE project_id=?1", [id])?;
+    super::notes::detach_project(&transaction, id)?;
     transaction.execute("DELETE FROM projects WHERE id=?1", [id])?;
     transaction.execute(
         "DELETE FROM settings WHERE key IN ('preference:capture_project','capture_project') AND value=?1",

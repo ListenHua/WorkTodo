@@ -6,7 +6,7 @@ use crate::{
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File, Metadata},
     io::{Read, Write},
     path::{Component, Path, PathBuf},
@@ -266,7 +266,24 @@ fn walk(
 
 pub fn scan(connection: &mut Connection, project_id: &str) -> AppResult<Vec<ProjectFile>> {
     let root = folder(connection, project_id)?;
-    // Serialize the index snapshot with import reservation, including other app processes.
+    let previous = list(connection, project_id)?;
+    let metadata = if crate::portable::is_portable(connection) {
+        let docs =
+            crate::portable::documents::load(&super::workspace::available_root(connection)?)?;
+        docs.values()
+            .find(|v| {
+                if project_id == "__inbox__" {
+                    v["kind"] == "workspace"
+                } else {
+                    v["kind"] == "project" && v["id"] == project_id
+                }
+            })
+            .and_then(|v| v["files"].as_array())
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
     let transaction =
         connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let excluded: HashSet<PathBuf> = {
@@ -279,16 +296,193 @@ pub fn scan(connection: &mut Connection, project_id: &str) -> AppResult<Vec<Proj
     if folder(&transaction, project_id)? != root {
         return Err(unsafe_path());
     }
-    // No rows change until the entire directory has been read successfully.
+    let paths: HashSet<_> = records.iter().map(|f| f.relative_path.clone()).collect();
+    let mut used = HashSet::new();
+    let mut matches = HashMap::new();
+    let mut old_identities: HashMap<&str, Vec<&str>> = HashMap::new();
+    for old in &metadata {
+        if let (Some(identity), Some(id)) = (old["fileIdentity"].as_str(), old["id"].as_str()) {
+            old_identities.entry(identity).or_default().push(id);
+        }
+    }
+    let mut identities: HashMap<String, Vec<&str>> = HashMap::new();
+    for file in &records {
+        let identity = crate::portable::io::fingerprint(&root.join(&file.relative_path))?;
+        identities
+            .entry(identity)
+            .or_default()
+            .push(&file.relative_path);
+    }
+    // Unique identities preserve attachments through renames and filename swaps.
+    // Hard links and copied metadata must not choose an arbitrary attachment target.
+    for (identity, paths) in identities {
+        if let Some(ids) = old_identities.get(identity.as_str()) {
+            if ids.len() == 1 && paths.len() == 1 {
+                matches.insert(paths[0].to_string(), ids[0].to_string());
+                used.insert(ids[0].to_string());
+            }
+        }
+    }
+    let old_paths: HashMap<_, _> = previous
+        .iter()
+        .map(|old| (old.relative_path.as_str(), old.id.as_str()))
+        .collect();
+    for file in &records {
+        if matches.contains_key(&file.relative_path) {
+            continue;
+        }
+        if let Some(id) = old_paths
+            .get(file.relative_path.as_str())
+            .filter(|id| !used.contains(**id))
+        {
+            matches.insert(file.relative_path.clone(), id.to_string());
+            used.insert(id.to_string());
+        }
+    }
+    // Legacy workspaces have no identities. Reconnect only unambiguous content on both sides.
+    let mut old_digests: HashMap<&str, Vec<&str>> = HashMap::new();
+    for old in &metadata {
+        if let (Some(digest), Some(id), Some(path)) = (
+            old["sha256"].as_str(),
+            old["id"].as_str(),
+            old["relativePath"].as_str(),
+        ) {
+            if !used.contains(id) && !paths.contains(path) {
+                old_digests.entry(digest).or_default().push(id);
+            }
+        }
+    }
+    if !old_digests.is_empty() {
+        let mut new_digests: HashMap<String, Vec<&str>> = HashMap::new();
+        for file in &records {
+            if !matches.contains_key(&file.relative_path) {
+                let digest = crate::portable::io::hash(&root.join(&file.relative_path))?;
+                new_digests
+                    .entry(digest)
+                    .or_default()
+                    .push(&file.relative_path);
+            }
+        }
+        for (digest, paths) in new_digests {
+            if let Some(ids) = old_digests.get(digest.as_str()) {
+                if ids.len() == 1 && paths.len() == 1 {
+                    matches.insert(paths[0].to_string(), ids[0].to_string());
+                }
+            }
+        }
+    }
+    // Free old paths first; temporary paths also make filename swaps safe under UNIQUE.
+    let prefix = format!(".scan-{}/", Uuid::new_v4());
     transaction.execute(
-        "UPDATE project_files SET status='missing' WHERE project_id=?1",
+        "UPDATE project_files SET relative_path=?2 || id,status='missing' WHERE project_id=?1",
+        params![project_id, prefix],
+    )?;
+    for mut file in records {
+        if let Some(id) = matches.get(&file.relative_path) {
+            file.id = id.clone();
+            transaction.execute("UPDATE project_files SET relative_path=?2,size=?3,modified_at=?4,status='available' WHERE id=?1",
+                params![file.id,file.relative_path,file.size as i64,file.modified_at])?;
+        } else {
+            save_record(&transaction, &file)?;
+        }
+    }
+    transaction.execute("DELETE FROM task_files WHERE file_id IN (SELECT id FROM project_files WHERE project_id=?1 AND status='missing')", [project_id])?;
+    transaction.execute(
+        "DELETE FROM project_files WHERE project_id=?1 AND status='missing'",
         [project_id],
     )?;
-    for file in records {
-        save_record(&transaction, &file)?;
-    }
     transaction.commit()?;
     list(connection, project_id)
+}
+
+pub fn directory(connection: &Connection, project_id: &str, relative: &str) -> AppResult<PathBuf> {
+    let root = folder(connection, project_id)?;
+    if relative.is_empty() {
+        return Ok(root);
+    }
+    let path = crate::portable::io::path(&root, relative)?;
+    let mut ancestor = root.clone();
+    for part in Path::new(relative).components() {
+        ancestor.push(part);
+        let metadata = fs::symlink_metadata(&ancestor)?;
+        if is_link(&metadata) || !metadata.is_dir() {
+            return Err(unsafe_path());
+        }
+    }
+    let actual = path.canonicalize()?;
+    if !actual.starts_with(&root) {
+        return Err(unsafe_path());
+    }
+    Ok(actual)
+}
+
+pub fn directories(connection: &Connection, project_id: &str) -> AppResult<Vec<String>> {
+    directory_paths(&folder(connection, project_id)?)
+}
+
+pub fn directory_paths(root: &Path) -> AppResult<Vec<String>> {
+    if !root.try_exists()? {
+        return Ok(vec![]);
+    }
+    let metadata = fs::symlink_metadata(root)?;
+    if is_link(&metadata) || !metadata.is_dir() {
+        return Err(unsafe_path());
+    }
+    fn walk_dirs(
+        root: &Path,
+        current: &Path,
+        out: &mut Vec<String>,
+        depth: usize,
+    ) -> AppResult<()> {
+        if depth > 64 || out.len() > 50_000 {
+            return Err(AppError::new("SCAN_LIMIT", "文件夹数量或层级超限"));
+        }
+        for entry in fs::read_dir(current)? {
+            let entry = entry?;
+            let metadata = fs::symlink_metadata(entry.path())?;
+            if metadata.is_dir()
+                && !is_link(&metadata)
+                && !entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with(".project-manage-import-")
+            {
+                out.push(relative_path(root, &entry.path())?);
+                walk_dirs(root, &entry.path(), out, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk_dirs(root, root, &mut out, 0)?;
+    out.sort();
+    Ok(out)
+}
+
+pub fn create_directory(
+    connection: &Connection,
+    project_id: &str,
+    parent: &str,
+    name: &str,
+) -> AppResult<String> {
+    validate_name(name)?;
+    let active: bool = connection.query_row(
+        "SELECT status='active' FROM projects WHERE id=?1",
+        [project_id],
+        |r| r.get(0),
+    )?;
+    if !active {
+        return Err(AppError::new("PROJECT_INACTIVE", "请先将项目恢复为进行中"));
+    }
+    let destination = directory(connection, project_id, parent)?;
+    for entry in fs::read_dir(&destination)? {
+        if normalized(&entry?.file_name().to_string_lossy()) == normalized(name) {
+            return Err(AppError::new("DIRECTORY_EXISTS", "同名文件或文件夹已存在"));
+        }
+    }
+    let target = destination.join(name);
+    crate::portable::journal::directory(&target)?;
+    relative_path(&folder(connection, project_id)?, &target)
 }
 
 fn validate_name(name: &str) -> AppResult<()> {
@@ -393,6 +587,17 @@ pub fn import_file(
     connection: &mut Connection,
     project_id: &str,
     source: &Path,
+    canceled: &AtomicBool,
+    progress: impl FnMut(u64, u64),
+) -> AppResult<ProjectFile> {
+    import_file_into(connection, project_id, source, "", canceled, progress)
+}
+
+pub fn import_file_into(
+    connection: &mut Connection,
+    project_id: &str,
+    source: &Path,
+    target_directory: &str,
     canceled: &AtomicBool,
     mut progress: impl FnMut(u64, u64),
 ) -> AppResult<ProjectFile> {
@@ -520,7 +725,8 @@ pub fn import_file(
         }
         let transaction =
             connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let target = publish(&mut staging, &root, name)?;
+        let destination = directory(&transaction, project_id, target_directory)?;
+        let target = publish(&mut staging, &destination, name)?;
         published = Some(target.clone());
         let record = file_record(
             project_id,

@@ -118,6 +118,9 @@ pub fn entries(db: &rusqlite::Connection) -> AppResult<Vec<Entry>> {
         } else {
             None
         };
+        let directory_merge = directory_merge.filter(|_| {
+            !io::read(&entry.path().join("config.json")).is_ok_and(|v| v["kind"] == "project" || v["kind"] == "workspace")
+        });
         out.push(Entry {
             name,
             directory: meta.is_dir(),
@@ -137,4 +140,15 @@ pub fn entry_path(db: &rusqlite::Connection, name: &str) -> AppResult<std::path:
         return Err(io::invalid("文件已不存在，请刷新目录"));
     }
     io::path(&crate::services::workspace::available_root(db)?, name)
+}
+
+/// Rebinding selects an existing copy of this workspace, never initializes or migrates data.
+pub fn rebind(bootstrap: &Path, target: &Path) -> AppResult<WorkspaceStatus> {
+    let current = super::binding(bootstrap)?.ok_or_else(|| io::invalid("请先选择工作目录"))?;
+    let target = target.canonicalize()?;
+    let config = io::read(&io::path(&target, "config.json")?)?;
+    if config["kind"] != "workspace" || config["workspaceId"] != current.workspace_id {
+        return Err(io::invalid("请选择原工作目录，所选目录属于其他工作区"));
+    }
+    super::open(bootstrap, &target)
 }

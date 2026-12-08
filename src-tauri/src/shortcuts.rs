@@ -10,6 +10,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutEvent, S
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     AddTask,
+    AddNote,
     ToggleWindow,
     Capture,
 }
@@ -17,6 +18,7 @@ impl Action {
     fn label(self) -> &'static str {
         match self {
             Self::AddTask => "快捷添加待办",
+            Self::AddNote => "快捷添加笔记",
             Self::ToggleWindow => "显示/隐藏窗口",
             Self::Capture => "快捷采集",
         }
@@ -69,6 +71,7 @@ pub fn bindings(settings: &DesktopSettings) -> AppResult<Vec<Binding>> {
     for (value, action) in [
         (settings.shortcut.as_str(), Action::AddTask),
         (settings.toggle_shortcut.as_str(), Action::ToggleWindow),
+        (settings.note_shortcut.as_str(), Action::AddNote),
     ] {
         if let Some(binding) = parse(value, action)? {
             result.push(binding);
@@ -123,8 +126,11 @@ fn handle(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
                 let _ = desktop::show_capture(app);
             }
         }
+        Some(Action::AddNote) if event.state == ShortcutState::Pressed => {
+            crate::tray::dispatch(app, crate::tray::TrayAction::AddNote);
+        }
         Some(Action::ToggleWindow) if event.state == ShortcutState::Pressed => {
-            crate::tray::toggle_main(app)
+            desktop::toggle_main_from_shortcut(app)
         }
         Some(Action::Capture) => desktop::handle_capture_shortcut(app, event),
         _ => {}

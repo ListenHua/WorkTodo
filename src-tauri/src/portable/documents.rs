@@ -236,7 +236,10 @@ pub fn hydrate(db: &mut Connection, root: &Path, docs: &Documents) -> AppResult<
     if prefs["desktop"].get("toggleShortcut").is_none() {
         settings.as_object_mut().unwrap().remove("toggleShortcut");
     }
-    for key in ["closeToTray", "notifications", "toggleShortcut"] {
+    if prefs["desktop"].get("noteShortcut").is_none() {
+        settings.as_object_mut().unwrap().remove("noteShortcut");
+    }
+    for key in ["closeToTray", "notifications", "toggleShortcut", "noteShortcut"] {
         if let Some(v) = prefs["desktop"].get(key) {
             settings[key] = v.clone();
         }
@@ -575,31 +578,27 @@ fn file_rows(
     old: Option<&Value>,
 ) -> AppResult<Vec<Value>> {
     let mut files=rows(db,"SELECT id,relative_path AS relativePath,size,modified_at AS modifiedAt FROM project_files WHERE project_id=?1 ORDER BY id",Some(owner))?;
-    let accepted: Vec<String> = db
-        .query_row(
-            "SELECT value FROM settings WHERE key='_accept_file_versions'",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .ok()
-        .and_then(|v| serde_json::from_str(&v).ok())
-        .unwrap_or_default();
     for f in &mut files {
         let prior = previous_item(old, "files", &f["id"]);
         let path = io::path(root, &format!("{directory}/{}", text(f, "relativePath")?))?;
-        let keep = prior.is_some_and(|v| v["sha256"].is_string())
-            && !accepted.iter().any(|id| f["id"] == *id);
-        let digest = if keep {
-            let prior = prior.unwrap();
-            f["size"] = prior["size"].clone();
-            f["modifiedAt"] = prior["modifiedAt"].clone();
-            prior["sha256"].clone()
-        } else if path.is_file() {
+        let digest = if path.is_file() {
             let metadata = std::fs::metadata(&path)?;
             let modified: chrono::DateTime<Utc> = metadata.modified()?.into();
             f["size"] = json!(metadata.len());
             f["modifiedAt"] = json!(modified.to_rfc3339());
-            json!(io::hash(&path)?)
+            let identity = io::fingerprint(&path)?;
+            let unchanged = prior.is_some_and(|p| {
+                p["size"] == f["size"]
+                    && p["modifiedAt"] == f["modifiedAt"]
+                    && p["fileIdentity"] == identity
+                    && p["sha256"].is_string()
+            });
+            f["fileIdentity"] = json!(identity);
+            if unchanged {
+                prior.unwrap()["sha256"].clone()
+            } else {
+                json!(io::hash(&path)?)
+            }
         } else {
             prior.map(|v| v["sha256"].clone()).unwrap_or(Value::Null)
         };
@@ -687,7 +686,7 @@ pub fn export(db: &Connection, root: &Path, old: &Documents) -> AppResult<Docume
         })
         .map(|v| (v["key"].as_str().unwrap().to_owned(), v["value"].clone()))
         .collect::<serde_json::Map<_, _>>();
-    let mut preferences = json!({"appearance":get("appearance").unwrap_or("system"),"desktop":{"closeToTray":settings.close_to_tray,"notifications":settings.notifications,"toggleShortcut":settings.toggle_shortcut,"autostart":get("autostart_desired")==Some("true")},"capture":{"shortcut":settings.shortcut,"middleCapture":settings.middle_capture,"captureTrigger":settings.capture_trigger,"middleHoldMs":settings.middle_hold_ms},"network":{"strictOffline":get("strict_offline")==Some("true")},"extra":extra});
+    let mut preferences = json!({"appearance":get("appearance").unwrap_or("system"),"desktop":{"closeToTray":settings.close_to_tray,"notifications":settings.notifications,"toggleShortcut":settings.toggle_shortcut,"noteShortcut":settings.note_shortcut,"autostart":get("autostart_desired")==Some("true")},"capture":{"shortcut":settings.shortcut,"middleCapture":settings.middle_capture,"captureTrigger":settings.capture_trigger,"middleHoldMs":settings.middle_hold_ms},"network":{"strictOffline":get("strict_offline")==Some("true")},"extra":extra});
     if let Some(prior) = previous {
         for section in ["desktop", "capture", "network", "extra"] {
             preferences[section] = retain(
@@ -700,6 +699,7 @@ pub fn export(db: &Connection, root: &Path, old: &Documents) -> AppResult<Docume
     config["preferences"] = preferences;
     config["uiState"] = json!({"changelogSeen":get("changelog_seen")});
     config["files"] = json!(file_rows(db, root, "__inbox__", "Files", previous)?);
+    config["directories"] = json!(services::files::directory_paths(&root.join("Files"))?);
     config["tombstones"] = file_tombstones(previous, &config["files"])?;
     let mut roots = vec![root.to_string_lossy().into_owned()];
     if let Some(legacy) = get("_legacy_root") {
@@ -775,6 +775,7 @@ pub fn export(db: &Connection, root: &Path, old: &Documents) -> AppResult<Docume
             &format!("{directory}/Files"),
             previous
         )?);
+        project["directories"] = json!(services::files::directory_paths(&root.join(&directory).join("Files"))?);
         project["tombstones"] = file_tombstones(previous, &project["files"])?;
         let project = envelope(previous, project);
         documents.insert(name, project);

@@ -19,3 +19,5 @@ pub mod code_directories;
 pub mod terminal;
 
 pub mod custom_reminders;
+
+pub mod notes;

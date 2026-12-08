@@ -6,6 +6,8 @@ pub mod journal;
 pub mod location;
 pub mod projects;
 pub mod recovery;
+pub mod recovery_manager;
+pub mod rebind;
 pub mod transfer;
 use crate::{
     db,
@@ -45,14 +47,64 @@ pub fn binding(bootstrap: &Path) -> AppResult<Option<Binding>> {
     }
     let device: Device = serde_json::from_value(io::read(&file)?)
         .map_err(|_| io::invalid("本机目录绑定损坏，请重新选择工作目录"))?;
-    Ok(device.active)
+    let Some(mut active) = device.active else {
+        return Ok(None);
+    };
+    if !active.root.exists() {
+        if let Some(parent) = active.root.parent().filter(|parent| parent.is_dir()) {
+            let mut candidates = Vec::new();
+            for entry in fs::read_dir(parent)? {
+                let entry = entry?;
+                let metadata = fs::symlink_metadata(entry.path())?;
+                if !metadata.is_dir() || services::files::is_link(&metadata) {
+                    continue;
+                }
+                if io::path(&entry.path(), "config.json")
+                    .and_then(|path| io::read(&path))
+                    .is_ok_and(|v| {
+                        v["kind"] == "workspace" && v["workspaceId"] == active.workspace_id
+                    })
+                {
+                    candidates.push(entry.path());
+                }
+            }
+            if candidates.len() == 1 {
+                active.root = candidates.remove(0).canonicalize()?;
+                io::write(
+                    &file,
+                    &serde_json::to_value(Device {
+                        active: Some(active.clone()),
+                    })
+                    .unwrap(),
+                )?;
+            }
+        }
+    }
+    Ok(Some(active))
 }
+
 pub fn cache_path(bootstrap: &Path, binding: &Binding) -> PathBuf {
     bootstrap
         .parent()
         .unwrap()
         .join("cache")
         .join(format!("{}.db", binding.id))
+}
+/// Desktop startup must not touch a potentially offline or permission-protected workspace.
+pub fn startup_settings(bootstrap: &Path) -> AppResult<crate::models::DesktopSettings> {
+    let device = device_file(bootstrap);
+    let file = if device.exists() {
+        let device: Device = serde_json::from_value(io::read(&device)?)
+            .map_err(|_| io::invalid("本机目录绑定损坏，请重新选择工作目录"))?;
+        device
+            .active
+            .map(|binding| cache_path(bootstrap, &binding))
+            .unwrap_or_else(|| bootstrap.to_path_buf())
+    } else {
+        bootstrap.to_path_buf()
+    };
+    let db = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    services::reminders::settings(&db)
 }
 pub fn is_portable(db: &Connection) -> bool {
     db.query_row(
@@ -103,6 +155,7 @@ pub(super) fn open_locked(
 ) -> AppResult<crate::models::WorkspaceStatus> {
     let root = root.to_path_buf();
     journal::recover(&root)?;
+    rebind::projects(&root)?;
     let docs = documents::load(&root)?;
     for (name, doc) in &docs {
         if matches!(doc["kind"].as_str(), Some("workspace" | "project"))
@@ -135,7 +188,7 @@ pub(super) fn open_locked(
     };
     let binding = Binding {
         id: old
-            .filter(|b| b.root == root && b.workspace_id == docs["config.json"]["workspaceId"])
+            .filter(|b| (b.root == root || !b.root.exists()) && b.workspace_id == docs["config.json"]["workspaceId"])
             .map(|b| b.id)
             .unwrap_or_else(|| Uuid::new_v4().to_string()),
         workspace_id: documents::text(&docs["config.json"], "workspaceId")?.into(),
@@ -184,6 +237,7 @@ pub fn execute<T>(
     let readable = validate_binding(&binding).and_then(|()| {
         let lock = io::lock(&binding.root)?;
         journal::recover(&binding.root)?;
+        rebind::projects(&binding.root)?;
         let before = load_binding(&binding)?;
         Ok((lock, before))
     });
@@ -646,56 +700,6 @@ pub fn edit_documents<T>(
         journal::abort(&binding.root)?;
     }
     result
-}
-
-/// A caller keeps request_id across retries; the durable task ID is the receipt.
-/// Draft removal and the new task are exported in the same workspace commit.
-pub fn save_capture(
-    db: &mut Connection,
-    text: &str,
-    project_id: Option<String>,
-    image: Option<&Path>,
-    request_id: &str,
-) -> AppResult<crate::models::Task> {
-    Uuid::parse_str(request_id).map_err(|_| io::invalid("采集请求标识无效"))?;
-    if let Some(task) = services::tasks::list(db)?
-        .into_iter()
-        .find(|t| t.id == request_id)
-    {
-        return Ok(task);
-    }
-    let text = text.trim();
-    if text.chars().count() > 10000 || (text.is_empty() && image.is_none()) {
-        return Err(AppError::new(
-            "VALIDATION_ERROR",
-            "请输入内容或图片，内容最多 10000 字",
-        ));
-    }
-    let title = if text.is_empty() {
-        "图片待办".into()
-    } else {
-        text.lines()
-            .next()
-            .unwrap_or(text)
-            .chars()
-            .take(200)
-            .collect()
-    };
-    save_capture_task(
-        db,
-        crate::models::UpdateTask {
-            title,
-            project_id,
-            priority: "low".into(),
-            plan_date: None,
-            description: text.into(),
-            due_at: None,
-            status: "todo".into(),
-            reminder_at: None,
-        },
-        image,
-        request_id,
-    )
 }
 
 pub fn save_capture_task(

@@ -13,6 +13,7 @@ use tauri::{
 #[serde(rename_all = "kebab-case")]
 pub enum TrayAction {
     AddTask,
+    AddNote,
     QuickAddTask,
     ViewTasks,
     AddProject,

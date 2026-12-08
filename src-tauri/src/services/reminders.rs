@@ -24,6 +24,7 @@ pub fn settings(db: &Connection) -> AppResult<DesktopSettings> {
 pub fn parse_settings(mut value: serde_json::Value) -> AppResult<DesktopSettings> {
     use tauri_plugin_global_shortcut::Shortcut;
     let legacy = value.get("toggleShortcut").is_none();
+    let legacy_notes = value.get("noteShortcut").is_none();
     let capture = value["captureTrigger"]
         .as_str()
         .and_then(|key| key.parse::<Shortcut>().ok());
@@ -44,6 +45,16 @@ pub fn parse_settings(mut value: serde_json::Value) -> AppResult<DesktopSettings
             && (toggle == settings.shortcut.parse::<Shortcut>().ok() || toggle == capture)
         {
             settings.toggle_shortcut.clear();
+        }
+    }
+    if legacy_notes {
+        let note = settings.note_shortcut.parse::<Shortcut>().ok();
+        if note.is_some()
+            && (note == settings.shortcut.parse::<Shortcut>().ok()
+                || note == settings.toggle_shortcut.parse::<Shortcut>().ok()
+                || note == capture)
+        {
+            settings.note_shortcut.clear();
         }
     }
     Ok(settings)
@@ -120,10 +131,10 @@ pub fn validate_settings(input: &DesktopSettings) -> AppResult<()> {
         }
     }
 
-    if !(300..=3000).contains(&input.middle_hold_ms) || input.shortcut.len() > 120 {
+    if input.middle_hold_ms > 9999 || input.shortcut.len() > 120 {
         return Err(AppError::new(
             "INVALID_SETTINGS",
-            "长按阈值需为 300–3000 毫秒",
+            "长按阈值需为 0–9999 毫秒",
         ));
     }
     Ok(())
@@ -181,6 +192,9 @@ pub fn schedule(db: &Connection, task_id: &str, at: Option<&str>) -> AppResult<(
 }
 pub fn action(db: &Connection, id: &str, action: &str) -> AppResult<()> {
     match action {
+        "delete" => {
+            db.execute("DELETE FROM reminders WHERE id=?1", [id])?;
+        }
         "read" => {
             db.execute(
                 "UPDATE reminders SET read_at=?2 WHERE id=?1",
@@ -248,4 +262,46 @@ pub fn due(db: &Connection, now: &str) -> AppResult<Vec<(i32, Reminder)>> {
         })?
         .collect::<Result<Vec<_>, _>>()?;
     Ok(rows)
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::*;
+    #[test]
+    fn capture_hold_duration_accepts_four_digits_and_preserves_saved_value_on_error() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            .unwrap();
+        let mut input = DesktopSettings::default();
+        for hold_ms in [0, 1, 299, 300, 3001, 9999] {
+            input.middle_hold_ms = hold_ms;
+            save_settings(&db, &input).unwrap();
+            assert_eq!(settings(&db).unwrap().middle_hold_ms, hold_ms);
+        }
+        for hold_ms in [10000, u64::MAX] {
+            input.middle_hold_ms = hold_ms;
+            assert!(save_settings(&db, &input).is_err());
+            assert_eq!(settings(&db).unwrap().middle_hold_ms, 9999);
+        }
+    }
+    #[test]
+    fn existing_shortcut_bindings_survive_note_shortcut_upgrade() {
+        let defaults = DesktopSettings::default();
+        let mut old = serde_json::to_value(&defaults).unwrap();
+        old.as_object_mut().unwrap().remove("noteShortcut");
+        old["shortcut"] = serde_json::json!(defaults.note_shortcut);
+        let settings = parse_settings(old).unwrap();
+        assert_eq!(settings.shortcut, defaults.note_shortcut);
+        assert!(settings.note_shortcut.is_empty());
+        validate_settings(&settings).unwrap();
+    }
+    #[test]
+    fn default_note_shortcut_is_added_to_unconflicted_settings() {
+        let defaults = DesktopSettings::default();
+        let mut old = serde_json::to_value(&defaults).unwrap();
+        old.as_object_mut().unwrap().remove("noteShortcut");
+        let settings = parse_settings(old).unwrap();
+        assert_eq!(settings.note_shortcut, defaults.note_shortcut);
+        validate_settings(&settings).unwrap();
+    }
 }

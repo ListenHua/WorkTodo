@@ -151,6 +151,25 @@ pub async fn workspace_select_root(
 }
 
 #[tauri::command]
+pub async fn workspace_rebind_root(app: AppHandle, state: State<'_, AppState>) -> AppResult<Option<WorkspaceStatus>> {
+    let picker = app.clone();
+    let selection = tauri::async_runtime::spawn_blocking(move || picker.dialog().file().set_title("重新绑定原工作目录").blocking_pick_folder()).await
+        .map_err(|_| AppError::new("WORKER_ERROR", "目录选择中断"))?;
+    let Some(selection) = selection else { return Ok(None) };
+    let target = selection.into_path().map_err(|_| AppError::new("INVALID_DIRECTORY", "目录无效"))?;
+    flush_capture_before_selection(&app).await?;
+    let bootstrap = state.db_path.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = IO_LOCK.lock().map_err(|_| AppError::new("WORKER_ERROR", "目录操作暂不可用"))?;
+        let result = crate::portable::location::rebind(&bootstrap, &target)?;
+        crate::desktop::reload_runtime(&app);
+        let _ = app.emit("workspace-changed", ());
+        let _ = app.emit("reminders-changed", ());
+        Ok(Some(result))
+    }).await.map_err(|_| AppError::new("WORKER_ERROR", "重新绑定中断"))?
+}
+
+#[tauri::command]
 pub async fn workspace_entries(
     state: State<'_, AppState>,
 ) -> AppResult<Vec<crate::portable::location::Entry>> {
@@ -274,6 +293,20 @@ pub async fn files_scan(
 }
 
 #[tauri::command]
+pub async fn files_directories(state: State<'_, AppState>, project_id: String) -> AppResult<Vec<String>> {
+    blocking_read(state.db_path.clone(), move |db| services::files::directories(db, &project_id)).await
+}
+
+#[tauri::command]
+pub async fn files_create_directory(state: State<'_, AppState>, project_id: String, parent: String, name: String, binding_id: Option<String>) -> AppResult<String> {
+    let bootstrap = state.db_path.clone();
+    blocking(state.db_path.clone(), move |db| {
+        crate::portable::require_binding(&bootstrap, binding_id.as_deref())?;
+        services::files::create_directory(db, &project_id, &parent, &name)
+    }).await
+}
+
+#[tauri::command]
 pub async fn files_pick(app: AppHandle) -> AppResult<Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
@@ -295,9 +328,11 @@ pub async fn files_pick(app: AppHandle) -> AppResult<Vec<String>> {
 
 #[tauri::command]
 pub async fn files_import(
+    app: AppHandle,
     state: State<'_, AppState>,
     project_id: String,
     source: String,
+    directory: Option<String>,
     request_id: String,
     on_progress: Channel<ImportProgress>,
 ) -> AppResult<ProjectFile> {
@@ -315,21 +350,94 @@ pub async fn files_import(
         }
         imports.insert(request_id.clone(), canceled.clone());
     }
-    let result = blocking(state.db_path.clone(), move |db| {
-        services::files::import_file(
-            db,
-            &project_id,
-            &PathBuf::from(source),
-            &canceled,
-            |copied, total| {
-                let _ = on_progress.send(ImportProgress { copied, total });
-            },
-        )
-    })
+    let result = async {
+        let expected = crate::portable::binding(&state.db_path)?.map(|b| b.id);
+        let bootstrap = state.db_path.clone();
+        let frozen = expected.clone();
+        let id = request_id.clone();
+        let original = PathBuf::from(&source);
+        let project = project_id.clone();
+        let destination = directory.clone().unwrap_or_default();
+        let receipt_id = tauri::async_runtime::spawn_blocking(move || {
+            let _guard = IO_LOCK
+                .lock()
+                .map_err(|_| AppError::new("WORKER_ERROR", "文件暂存失败"))?;
+            if crate::portable::binding(&bootstrap)?.map(|b| b.id) != frozen {
+                return Err(AppError::new(
+                    "WORKSPACE_CHANGED",
+                    "工作目录已切换，请重新添加文件",
+                ));
+            }
+            crate::portable::recovery_manager::begin_file(
+                &bootstrap,
+                &id,
+                &original,
+                &project,
+                frozen.as_deref(),
+                &destination,
+            )
+        })
+        .await
+        .map_err(|_| AppError::new("WORKER_ERROR", "文件暂存中断"))??;
+        let bootstrap = state.db_path.clone();
+        let mut result = blocking(state.db_path.clone(), move |db| {
+            if crate::portable::binding(&bootstrap)?.map(|b| b.id) != expected {
+                return Err(AppError::new(
+                    "WORKSPACE_CHANGED",
+                    "工作目录已切换，文件已暂存本机",
+                ));
+            }
+            let file = services::files::import_file_into(
+                db,
+                &project_id,
+                &PathBuf::from(source),
+                directory.as_deref().unwrap_or(""),
+                &canceled,
+                |copied, total| {
+                    let _ = on_progress.send(ImportProgress { copied, total });
+                },
+            )?;
+            db.execute(
+                "INSERT OR REPLACE INTO settings(key,value) VALUES(?1,'文件已归入项目')",
+                [format!("recovery_receipt:{receipt_id}")],
+            )?;
+            Ok(file)
+        })
+        .await;
+        let keep = result
+            .as_ref()
+            .err()
+            .filter(|error| error.code != "IMPORT_CANCELED")
+            .map(|error| error.message.clone());
+        let retained = keep.is_some();
+        let bootstrap = state.db_path.clone();
+        let id = request_id.clone();
+        let cleanup = tauri::async_runtime::spawn_blocking(move || {
+            let _guard = IO_LOCK
+                .lock()
+                .map_err(|_| AppError::new("WORKER_ERROR", "文件暂存整理失败"))?;
+            if let Some(reason) = keep {
+                crate::portable::recovery_manager::fail_file(&bootstrap, &id, &reason)
+            } else {
+                crate::portable::recovery_manager::retire_file(&bootstrap, &id)
+            }
+        })
+        .await;
+        if retained && matches!(cleanup, Ok(Ok(()))) {
+            if let Err(error) = &mut result {
+                error
+                    .message
+                    .push_str("；文件已暂存，可在设置的未归档内容中处理");
+            }
+        }
+        result
+    }
     .await;
     if let Ok(mut imports) = state.imports.lock() {
         imports.remove(&request_id);
     }
+    crate::portable::recovery_manager::end_file(&request_id);
+    let _ = app.emit("recovery-changed", ());
     result
 }
 
@@ -372,6 +480,22 @@ pub async fn files_preview(
 }
 
 #[tauri::command]
+pub async fn files_reveal_directory(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: String,
+    path: String,
+) -> AppResult<()> {
+    blocking_read(state.db_path.clone(), move |db| {
+        let directory = services::files::directory(db, &project_id, &path)?;
+        app.opener()
+            .reveal_item_in_dir(directory)
+            .map_err(|_| AppError::new("OPEN_FILE_FAILED", "无法在文件管理器中定位文件夹"))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn files_open(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -402,8 +526,12 @@ pub async fn tasks_update(
     state: State<'_, AppState>,
     id: String,
     input: UpdateTask,
+    binding_id: Option<String>,
 ) -> AppResult<Task> {
     blocking(state.db_path.clone(), move |db| {
+        if let Some(expected) = binding_id {
+            check_workspace(db, &expected)?;
+        }
         services::tasks::update(db, &id, input)
     })
     .await
@@ -817,21 +945,28 @@ pub async fn reminders_schedule(
 }
 #[tauri::command]
 pub async fn reminders_action(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: String,
     action: String,
+    binding_id: Option<String>,
 ) -> AppResult<()> {
     let path = state.db_path.clone();
     blocking(state.db_path.clone(), move |db| {
+        if let Some(binding_id) = &binding_id {
+            check_workspace(db, binding_id)?;
+        }
         services::reminders::action(db, &id, &action)?;
         if action == "retry" {
             crate::portable::notification_delivery(&path, &id, Some("failed"))?;
         }
         Ok(())
     })
-    .await
+    .await?;
+    let _ = app.emit("reminders-changed", ());
+    Ok(())
 }
-fn check_reminder_workspace(db: &Connection, binding_id: &str) -> AppResult<()> {
+fn check_workspace(db: &Connection, binding_id: &str) -> AppResult<()> {
     if services::workspace::status(db)?
         .binding_id
         .as_deref()
@@ -840,7 +975,7 @@ fn check_reminder_workspace(db: &Connection, binding_id: &str) -> AppResult<()> 
     {
         return Err(AppError::new(
             "WORKSPACE_CHANGED",
-            "工作目录已切换，请重新打开提醒中心",
+            "工作目录已切换，请重新打开当前内容",
         ));
     }
     Ok(())
@@ -851,7 +986,7 @@ pub async fn custom_reminders_list(
     binding_id: String,
 ) -> AppResult<Vec<services::custom_reminders::Rule>> {
     blocking_read(state.db_path.clone(), move |db| {
-        check_reminder_workspace(db, &binding_id)?;
+        check_workspace(db, &binding_id)?;
         services::custom_reminders::list(db)
     })
     .await
@@ -864,7 +999,7 @@ pub async fn custom_reminders_save(
     input: services::custom_reminders::RuleInput,
 ) -> AppResult<services::custom_reminders::Rule> {
     let saved = blocking(state.db_path.clone(), move |db| {
-        check_reminder_workspace(db, &binding_id)?;
+        check_workspace(db, &binding_id)?;
         services::custom_reminders::save(db, input)
     })
     .await?;
@@ -880,7 +1015,7 @@ pub async fn custom_reminders_action(
     action: String,
 ) -> AppResult<()> {
     blocking(state.db_path.clone(), move |db| {
-        check_reminder_workspace(db, &binding_id)?;
+        check_workspace(db, &binding_id)?;
         services::custom_reminders::action(db, &id, &action)
     })
     .await?;
@@ -991,8 +1126,15 @@ pub fn capture_discard(app: AppHandle, binding_id: Option<String>) -> AppResult<
 }
 
 #[tauri::command]
-pub async fn tasks_create_full(state: State<'_, AppState>, input: UpdateTask) -> AppResult<Task> {
+pub async fn tasks_create_full(
+    state: State<'_, AppState>,
+    input: UpdateTask,
+    binding_id: Option<String>,
+) -> AppResult<Task> {
     blocking(state.db_path.clone(), move |db| {
+        if let Some(expected) = binding_id {
+            check_workspace(db, &expected)?;
+        }
         services::tasks::create_full(db, input)
     })
     .await
@@ -1160,53 +1302,39 @@ pub async fn storage_recovery_action(
     state: State<'_, AppState>,
     action: String,
 ) -> AppResult<Option<String>> {
-    use tauri::Emitter;
-    let destination = if action == "export" || action == "diagnostic" {
-        let chosen = app
-            .dialog()
+    if action != "diagnostic" {
+        return Err(AppError::new(
+            "VALIDATION_ERROR",
+            "请在未归档内容中逐项处理",
+        ));
+    }
+    let selection = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
             .file()
-            .set_title("选择本机恢复稿导出位置")
-            .blocking_pick_folder();
-        let Some(chosen) = chosen else {
-            return Ok(None);
-        };
-        Some(
-            chosen
-                .into_path()
-                .map_err(|_| AppError::new("INVALID_PATH", "目录无效"))?,
-        )
-    } else {
-        None
+            .set_title("选择诊断副本导出位置")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|_| AppError::new("WORKER_ERROR", "目录选择中断"))?;
+    let Some(selection) = selection else {
+        return Ok(None);
     };
+    let destination = selection
+        .into_path()
+        .map_err(|_| AppError::new("INVALID_PATH", "目录无效"))?;
     let bootstrap = state.db_path.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || {
         let _guard = IO_LOCK
             .lock()
             .map_err(|_| AppError::new("WORKER_ERROR", "本地操作暂不可用"))?;
-        match action.as_str() {
-            "diagnostic" => Ok(Some(
-                crate::portable::transfer::rescue(&bootstrap, destination.as_deref().unwrap())?
-                    .to_string_lossy()
-                    .into_owned(),
-            )),
-            "export" => Ok(Some(
-                crate::portable::recovery::export(&bootstrap, destination.as_deref().unwrap())?
-                    .to_string_lossy()
-                    .into_owned(),
-            )),
-            "restore" => Ok(Some(format!(
-                "已恢复 {} 项待办，恢复稿原件已归档到本机",
-                crate::portable::recovery::restore_as_tasks(&bootstrap)?
-            ))),
-            _ => Err(AppError::new("VALIDATION_ERROR", "不支持的恢复稿操作")),
-        }
+        Ok(Some(
+            crate::portable::transfer::rescue(&bootstrap, &destination)?
+                .to_string_lossy()
+                .into_owned(),
+        ))
     })
     .await
-    .map_err(|_| AppError::new("WORKER_ERROR", "恢复稿操作中断"))?;
-    if result.is_ok() {
-        let _ = app.emit("workspace-changed", ());
-    }
-    result
+    .map_err(|_| AppError::new("WORKER_ERROR", "诊断副本导出中断"))?
 }
 
 #[tauri::command]
@@ -1534,6 +1662,48 @@ pub async fn code_reveal(
         app.opener()
             .open_path(parent.to_string_lossy(), None::<&str>)
             .map_err(|_| AppError::new("OPEN_DIRECTORY_FAILED", "无法打开文件所在文件夹"))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn notes_list(state: State<'_, AppState>) -> AppResult<Vec<services::notes::WorkNote>> {
+    blocking_read(state.db_path.clone(), |db| services::notes::list(db)).await
+}
+#[tauri::command]
+pub async fn notes_save(
+    state: State<'_, AppState>,
+    binding_id: String,
+    input: services::notes::NoteInput,
+) -> AppResult<services::notes::WorkNote> {
+    blocking(state.db_path.clone(), move |db| {
+        check_workspace(db, &binding_id)?;
+        services::notes::save(db, input)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn notes_delete(
+    state: State<'_, AppState>,
+    binding_id: String,
+    id: String,
+) -> AppResult<()> {
+    blocking(state.db_path.clone(), move |db| {
+        check_workspace(db, &binding_id)?;
+        services::notes::delete(db, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn notes_manage_trash(
+    state: State<'_, AppState>,
+    input: TrashRequest,
+) -> AppResult<TrashResult> {
+    let bootstrap = state.db_path.clone();
+    blocking(state.db_path.clone(), move |db| {
+        crate::portable::require_binding(&bootstrap, Some(&input.binding_id))?;
+        services::notes::manage_trash(db, input)
     })
     .await
 }

@@ -6,6 +6,7 @@ mod menu;
 mod middle_capture;
 mod models;
 mod native_locale;
+mod recovery_commands;
 mod notifications;
 mod portable;
 mod services;
@@ -119,11 +120,20 @@ pub fn run() {
             commands::data_pending,
             commands::data_recover,
             commands::data_action,
+            recovery_commands::recovery_list,
+            recovery_commands::recovery_edit,
+            recovery_commands::recovery_save_draft,
+            recovery_commands::recovery_finish_draft,
+            recovery_commands::recovery_resolve,
+            recovery_commands::recovery_preview,
+            recovery_commands::recovery_pick_project,
+            recovery_commands::recovery_bind_project,
             commands::storage_info,
             commands::storage_clear_cache,
             commands::storage_recovery_action,
             commands::workspace_status,
             commands::workspace_select_root,
+            commands::workspace_rebind_root,
             commands::workspace_entries,
             commands::workspace_open_entry,
             commands::projects_list,
@@ -142,16 +152,23 @@ pub fn run() {
             commands::code_clean,
             commands::code_reveal,
             commands::projects_copy_path,
+            commands::notes_list,
+            commands::notes_save,
+            commands::notes_delete,
+            commands::notes_manage_trash,
             commands::tasks_list,
             commands::tasks_create,
             commands::tasks_set_completed,
             commands::files_list,
             commands::files_scan,
+            commands::files_directories,
+            commands::files_create_directory,
             commands::files_pick,
             commands::files_import,
             commands::files_cancel_import,
             commands::files_preview,
             commands::files_open,
+            commands::files_reveal_directory,
             commands::files_delete,
             commands::files_changed,
             commands::files_accept_changes,

@@ -163,6 +163,7 @@ pub struct DesktopSettings {
     pub close_to_tray: bool,
     pub shortcut: String,
     pub toggle_shortcut: String,
+    pub note_shortcut: String,
     pub middle_capture: bool,
     pub middle_hold_ms: u64,
     pub capture_trigger: String,
@@ -182,6 +183,12 @@ impl Default for DesktopSettings {
                 "Control+Super+KeyE"
             } else {
                 "Control+Alt+KeyE"
+            }
+            .into(),
+            note_shortcut: if cfg!(target_os = "macos") {
+                "Control+Super+KeyX"
+            } else {
+                "Control+Alt+KeyX"
             }
             .into(),
             middle_capture: false,

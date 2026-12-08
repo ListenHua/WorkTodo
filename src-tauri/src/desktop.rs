@@ -106,6 +106,18 @@ pub fn show_main(app: &AppHandle) {
         let _ = window.set_focus();
     }
 }
+pub fn toggle_main_from_shortcut(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_visible().unwrap_or(false)
+            && !window.is_minimized().unwrap_or(false)
+            && window.is_focused().unwrap_or(false)
+        {
+            let _ = window.hide();
+        } else {
+            show_main(app);
+        }
+    }
+}
 pub fn show_capture(app: &AppHandle) -> AppResult<()> {
     if let Some(window) = app.get_webview_window("quick") {
         window
@@ -130,11 +142,24 @@ pub fn show_capture(app: &AppHandle) -> AppResult<()> {
 pub fn initialize(app: &AppHandle) -> AppResult<()> {
     crate::tray::initialize(app)?;
     let path = app.state::<AppState>().db_path.clone();
-    let settings = crate::portable::execute(&path, false, |db| services::reminders::settings(db))
-        .unwrap_or_default();
+    let settings = crate::portable::startup_settings(&path).unwrap_or_default();
     crate::shortcuts::initialize(app, &settings);
     crate::notifications::initialize(app)?;
     start_middle(app, &settings);
+    // Retire legacy discarded copies at startup, even when Settings is never opened.
+    let cleanup_path = path.clone();
+    let cleanup_app = app.clone();
+    std::thread::spawn(move || {
+        let Ok(_guard) = IO_LOCK.lock() else {
+            return;
+        };
+        match crate::portable::recovery_manager::cleanup_discarded(&cleanup_path) {
+            Ok(()) => {
+                let _ = cleanup_app.emit("recovery-changed", ());
+            }
+            Err(error) => eprintln!("暂存内容清理未完成，下次读取时重试：{}", error.message),
+        }
+    });
     let timer_app = app.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(5));
