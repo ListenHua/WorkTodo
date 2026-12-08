@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { menuItemProps } from '../shared/menu'
 import { NButton, NDropdown, NPopconfirm } from 'naive-ui'
 import type { Task } from '../shared/types'
 import { statusLabels } from '../shared/types'
@@ -69,6 +70,7 @@ const emit = defineEmits<{
     </NPopconfirm>
     <NButton v-else-if="task.deletedAt" size="small" @click="emit('restore')">恢复</NButton>
     <NDropdown
+      :node-props="menuItemProps"
       v-else
       trigger="click"
       :options="[

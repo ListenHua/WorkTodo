@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { menuItemProps } from '../shared/menu'
 import IconHint from './IconHint.vue'
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -225,6 +226,7 @@ function overdue(task: Task) {
           {{ task.title }}
         </button>
         <NDropdown
+          :node-props="menuItemProps"
           v-if="!task.deletedAt"
           trigger="click"
           :options="[
@@ -291,12 +293,7 @@ function overdue(task: Task) {
     :y="contextPosition.y"
     :options="contextOptions"
     :menu-props="() => ({ role: 'menu', 'aria-label': '待办操作' })"
-    :node-props="
-      (option) => ({
-        role: 'menuitem',
-        'aria-disabled': option.disabled ? ('true' as const) : ('false' as const),
-      })
-    "
+    :node-props="menuItemProps"
     placement="bottom-start"
     @select="selectContextAction"
     @clickoutside="closeContextMenu"

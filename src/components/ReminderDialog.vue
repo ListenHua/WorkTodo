@@ -13,6 +13,7 @@ import {
   NRadioGroup,
   NTimePicker,
 } from 'naive-ui'
+import { useAppMessage } from '../composables/useAppMessage'
 import { useWorkspaceStore } from '../stores/workspace'
 import { customReminders } from '../services/custom-reminders'
 import { errorMessage } from '../shared/domain'
@@ -27,6 +28,7 @@ const props = defineProps<{ target: CustomReminder | null }>()
 const show = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ saved: [] }>()
 const workspace = useWorkspaceStore()
+const message = useAppMessage()
 const defaults = (): CustomReminderInput => ({
   id: null,
   title: '',
@@ -102,6 +104,7 @@ async function save() {
     await customReminders.save(binding.value, { ...form.value, days: [...form.value.days] })
     if (mounted && token === revision) {
       show.value = false
+      message.success(form.value.id ? '提醒已保存' : '提醒已添加')
       emit('saved')
     }
   } catch (cause) {
@@ -122,7 +125,6 @@ async function save() {
     :closable="false"
     :mask-closable="!busy"
     :close-on-esc="!busy"
-    style="width: min(540px, calc(100vw - 32px))"
     @update:show="!busy && (show = $event)"
   >
     <div class="repeat-form" :inert="busy || undefined">
@@ -241,10 +243,13 @@ async function save() {
 </template>
 <style>
 .repeat-modal.n-card {
+  width: min(640px, calc(100vw - 32px));
+  min-height: min(560px, calc(100dvh - 48px));
   max-height: calc(100dvh - 48px);
-  overflow: hidden;
+  /* 日期和时间面板挂载在弹窗根节点，需要允许其超出卡片边界。 */
+  overflow: visible;
 }
-.repeat-modal.n-card > .n-card-content {
+.repeat-modal.n-card > .n-card__content {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;

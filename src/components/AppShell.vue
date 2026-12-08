@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import IconHint from './IconHint.vue'
 import { listen } from '@tauri-apps/api/event'
+import { useWorkspaceRebind } from '../composables/useWorkspaceRebind'
 import { useAppMessage } from '../composables/useAppMessage'
 import { useTrayActions } from '../composables/useTrayActions'
 import { api, desktop } from '../services/api'
@@ -15,6 +16,7 @@ import { useThemeStore } from '../stores/theme'
 import { useTaskFiltersStore } from '../stores/task-filters'
 import AppIcon from './AppIcon.vue'
 import TopbarSearch from './TopbarSearch.vue'
+import SearchDialog from './SearchDialog.vue'
 import AnimatedThemeToggler from './magicui/AnimatedThemeToggler.vue'
 
 const emit = defineEmits<{ toolbarResize: [height: number] }>()
@@ -25,6 +27,7 @@ const topbarActions = ref<HTMLElement | null>(null)
 const topbarSideWidth = ref(192)
 let topbarActionsObserver: ResizeObserver | undefined
 const workspace = useWorkspaceStore()
+const { rebinding, rebindWorkspace } = useWorkspaceRebind()
 const message = useAppMessage()
 const ui = useUiStore()
 const release = useReleaseStore()
@@ -33,13 +36,18 @@ const taskFilters = useTaskFiltersStore()
 const route = useRoute()
 const router = useRouter()
 const showSearch = computed(() => route.path !== '/settings')
+const searchDialog = ref(false)
 watch(
   () => workspace.status.bindingId,
   (next, previous) => {
     if (!previous || next === previous) return
+    searchDialog.value = false
     ui.projectDialog = false
     ui.folderProjectsDialog = false
     ui.taskDialog = false
+    ui.noteDialog = false
+    ui.editingNote = null
+    ui.defaultNoteProjectId = null
     ui.editingProject = null
     ui.editingTask = null
     ui.defaultProjectId = null
@@ -66,19 +74,23 @@ const selectedProject = computed(() =>
     ? workspace.projects.find((p) => p.id === route.query.project)
     : undefined,
 )
-useTrayActions(() => {
-  const project = selectedProject.value
-  const projectTasks =
-    project?.status === 'active' && !['files', 'links', 'code'].includes(String(route.query.view))
-  if (route.path !== '/tasks' && !projectTasks) return false
-  if (!ui.taskDialog) ui.newTask(projectTasks ? project!.id : null)
-  return true
-})
+useTrayActions(
+  () => {
+    const project = selectedProject.value
+    const projectTasks =
+      project?.status === 'active' &&
+      !['files', 'links', 'code', 'notes'].includes(String(route.query.view))
+    if (route.path !== '/tasks' && !projectTasks) return false
+    if (!ui.taskDialog) ui.newTask(projectTasks ? project!.id : null)
+    return true
+  },
+  () => ui.newNote(selectedProject.value?.id || null),
+)
 const flatPage = computed(() => !!selectedProject.value || !['/', '/projects'].includes(route.path))
 const cardPage = computed(() =>
   selectedProject.value
     ? !['files', 'links', 'code'].includes(String(route.query.view))
-    : ['/', '/projects', '/tasks', '/trash'].includes(route.path),
+    : ['/', '/projects', '/tasks', '/trash', '/notes'].includes(route.path),
 )
 const openingProjectFolder = ref(false)
 async function openProjectFolder() {
@@ -93,12 +105,13 @@ async function openProjectFolder() {
     openingProjectFolder.value = false
   }
 }
-const pinnedProjects = computed(() => workspace.projects.filter((project) => project.pinned))
+const pinnedProjects = computed(() => workspace.orderedProjects.filter((project) => project.pinned))
 const navigation = [
   { path: '/', title: '概览', icon: 'grid' },
   { path: '/tasks', title: '待办', icon: 'list' },
-  { path: '/projects', title: '项目空间', icon: 'folder' },
-  { path: '/reminders', title: '提醒中心', icon: 'clock' },
+  { path: '/notes', title: '笔记', icon: 'edit' },
+  { path: '/projects', title: '项目', icon: 'folder' },
+  { path: '/reminders', title: '提醒', icon: 'clock' },
   { path: '/trash', title: '回收站', icon: 'inbox' },
 ]
 const dateLabel = computed(() =>
@@ -109,6 +122,18 @@ const dateLabel = computed(() =>
   }),
 )
 function keyboard(event: KeyboardEvent) {
+  if (event.isComposing || event.repeat || event.defaultPrevented) return
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    searchDialog.value = true
+    return
+  }
+  if (event.altKey && event.shiftKey && event.code === 'KeyN') {
+    event.preventDefault()
+    if (!ui.noteDialog && !ui.taskDialog && !ui.projectDialog)
+      ui.newNote(selectedProject.value?.id || null)
+    return
+  }
   if (event.isComposing || !event.altKey || event.key.toLowerCase() !== 'n') return
   event.preventDefault()
   ui.newTask(selectedProject.value?.status === 'active' ? selectedProject.value.id : null)
@@ -225,6 +250,7 @@ onUnmounted(() => {
         >
       </div>
     </aside>
+    <SearchDialog v-model="searchDialog" />
     <div
       class="main-column"
       :style="{ '--page-toolbar-height': `${pageToolbarHeight}px` }"
@@ -273,6 +299,16 @@ onUnmounted(() => {
             >
               <AppIcon name="refresh" :size="18" /></button
           ></IconHint>
+          <button
+            v-if="route.path === '/notes' || (selectedProject && route.query.view === 'notes')"
+            type="button"
+            class="icon-button topbar-primary-action"
+            aria-label="新建笔记"
+            :disabled="!workspace.status.available || workspace.status.readOnly"
+            @click="ui.newNote(selectedProject?.id || null)"
+          >
+            <AppIcon name="plus" :size="21" />
+          </button>
           <IconHint text="新建待办" v-if="route.path === '/tasks'"
             ><button
               class="icon-button topbar-primary-action"
@@ -293,7 +329,10 @@ onUnmounted(() => {
           ></IconHint>
           <IconHint
             text="添加待办"
-            v-if="selectedProject?.status === 'active' && route.query.view !== 'code'"
+            v-if="
+              selectedProject?.status === 'active' &&
+              !['code', 'notes'].includes(String(route.query.view))
+            "
             ><button
               class="icon-button topbar-primary-action"
               aria-label="添加待办"
@@ -346,7 +385,14 @@ onUnmounted(() => {
       >
         <div v-if="workspace.status.readOnly" class="error-banner" role="alert">
           {{ workspace.status.storageError || '工作目录暂不可写，当前显示只读缓存' }}
-          <NButton size="small" @click="workspace.refresh()">重新检查</NButton>
+          <NButton
+            v-if="workspace.desktop"
+            size="small"
+            :loading="rebinding"
+            @click="rebindWorkspace"
+            >重新绑定工作目录</NButton
+          >
+          <NButton size="small" @click="workspace.refresh()">重新扫描</NButton>
         </div>
         <div v-if="workspace.error" class="error-banner" role="alert">
           {{ workspace.error }}<NButton size="small" @click="workspace.refresh()">重试</NButton>

@@ -2,7 +2,7 @@
 import IconHint from '../components/IconHint.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { NButton, NSelect, NSwitch, NTabs, NTab, NModal } from 'naive-ui'
+import { NButton, NSelect, NSwitch, NTabs, NTab, NModal, NPopconfirm } from 'naive-ui'
 import ReminderDialog from '../components/ReminderDialog.vue'
 import { customReminders } from '../services/custom-reminders'
 import { reminderSummary, type CustomReminder } from '../shared/custom-reminders'
@@ -49,7 +49,10 @@ async function ruleAction(rule: CustomReminder, action: 'pause' | 'resume' | 'de
   try {
     await customReminders.action(scope, rule.id, action)
     if (scope === binding.value && !gone) {
-      if (action === 'delete') showDelete.value = false
+      if (action === 'delete') {
+        showDelete.value = false
+        message.success('提醒已删除')
+      }
       await load()
     }
   } catch (cause) {
@@ -149,12 +152,20 @@ async function load() {
   for (const result of results)
     if (result.status === 'rejected') message.error(errorMessage(result.reason))
 }
-async function action(id: string, action: 'read' | 'dismiss' | 'snooze' | 'retry') {
+const busyItem = ref('')
+async function action(id: string, action: 'read' | 'dismiss' | 'snooze' | 'retry' | 'delete') {
+  if (busyItem.value || !canWrite.value) return
+  const scope = binding.value
+  busyItem.value = id
   try {
-    await reminders.action(id, action)
+    await reminders.action(id, action, scope)
+    if (scope !== binding.value || gone) return
     await load()
+    if (action === 'delete') message.success('提醒消息已删除')
   } catch (e) {
-    message.error(errorMessage(e))
+    if (scope === binding.value && !gone) message.error(errorMessage(e))
+  } finally {
+    busyItem.value = ''
   }
 }
 async function open(item: Reminder) {
@@ -285,6 +296,7 @@ onUnmounted(() => {
           /></NButton>
           <NButton
             text
+            type="error"
             :disabled="!canWrite || !!busyRule"
             :aria-label="`删除${rule.title}`"
             @click="confirmDelete(rule)"
@@ -319,14 +331,46 @@ onUnmounted(() => {
         <NButton
           v-if="item.state === 'sent' && workspace.pending.some((task) => task.id === item.taskId)"
           size="small"
+          :disabled="!canWrite || !!busyItem"
           @click="action(item.id, 'retry')"
           >再次提醒</NButton
         >
-        <NButton v-if="item.state === 'sent'" size="small" @click="action(item.id, 'snooze')"
+        <NButton
+          v-if="item.state === 'sent'"
+          :disabled="!canWrite || !!busyItem"
+          size="small"
+          @click="action(item.id, 'snooze')"
           >延后 10 分钟</NButton
-        ><NButton v-if="item.state === 'pending'" size="small" @click="action(item.id, 'dismiss')"
+        ><NButton
+          v-if="item.state === 'pending'"
+          :disabled="!canWrite || !!busyItem"
+          size="small"
+          @click="action(item.id, 'dismiss')"
           >取消提醒</NButton
-        ><NButton v-if="!item.readAt" text @click="action(item.id, 'read')">标记已读</NButton>
+        ><NButton
+          v-if="!item.readAt"
+          text
+          :disabled="!canWrite || !!busyItem"
+          @click="action(item.id, 'read')"
+          >标记已读</NButton
+        >
+        <NPopconfirm
+          :show-icon="false"
+          :disabled="!canWrite || !!busyItem"
+          :positive-button-props="{ type: 'error' }"
+          @positive-click="action(item.id, 'delete')"
+        >
+          <template #trigger
+            ><NButton
+              text
+              type="error"
+              :disabled="!canWrite || !!busyItem"
+              :loading="busyItem === item.id"
+              :aria-label="`删除提醒消息 ${item.title}`"
+              ><AppIcon name="delete" :size="18" /></NButton
+          ></template>
+          确定删除这条提醒消息？待发送的提醒也将停止。
+        </NPopconfirm>
       </div>
       <EmptyState
         v-if="!visibleItems.length"

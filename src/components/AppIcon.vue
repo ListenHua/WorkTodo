@@ -8,6 +8,8 @@ import CalendarIcon from '@mingcute/vue/core-regular/calendar'
 import CheckIcon from '@mingcute/vue/core-regular/check'
 import ListIcon from '@mingcute/vue/core-regular/list-check'
 import FolderIcon from '@mingcute/vue/core-regular/folder'
+import NewFolderIcon from '@mingcute/vue/core-regular/new-folder'
+import FileNewIcon from '@mingcute/vue/core-regular/file-new'
 import FolderWarningIcon from '@mingcute/vue/core-regular/folder-warning'
 import SettingsIcon from '@mingcute/vue/core-regular/settings-1'
 import EditIcon from '@mingcute/vue/core-regular/edit-2'
@@ -52,6 +54,8 @@ const icons: Record<string, Component> = {
   check: CheckIcon,
   list: ListIcon,
   folder: FolderIcon,
+  'new-folder-line': NewFolderIcon,
+  'file-new-line': FileNewIcon,
   'folder-warning': FolderWarningIcon,
   settings: SettingsIcon,
   plus: PlusIcon,

@@ -1,9 +1,8 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="T extends { id: string }">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
-import type { Task } from '../shared/types'
 
-const props = defineProps<{ tasks: Task[] }>()
-defineSlots<{ default(props: { task: Task }): unknown }>()
+const props = defineProps<{ tasks: T[] }>()
+defineSlots<{ default(props: { task: T }): unknown }>()
 const container = ref<HTMLElement | null>(null)
 const cardWidth = ref(0)
 const height = ref(0)

@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NInput } from 'naive-ui'
 import { useUiStore } from '../stores/ui'
 import { useWorkspaceStore } from '../stores/workspace'
-import type { Task } from '../shared/types'
+import type { Task, WorkNote } from '../shared/types'
 import AppIcon from './AppIcon.vue'
 import EmptyState from './EmptyState.vue'
 const ui = useUiStore()
@@ -21,14 +21,19 @@ const codePage = computed(
     workspace.projects.some((project) => project.id === route.query.project),
 )
 const localSearch = computed(
-  () => ['/tasks', '/trash', '/reminders'].includes(route.path) || codePage.value,
+  () =>
+    ['/tasks', '/trash', '/reminders', '/notes'].includes(route.path) ||
+    codePage.value ||
+    (route.path === '/projects' && route.query.view === 'notes'),
 )
 const placeholder = computed(() => {
   if (codePage.value) return '搜索当前代码的变动文件…'
+  if (route.path === '/notes' || (route.path === '/projects' && route.query.view === 'notes'))
+    return '搜索笔记…'
   if (route.path === '/tasks') return '搜索待办…'
   if (route.path === '/trash') return '搜索回收站…'
   if (route.path === '/reminders') return '搜索提醒…'
-  return projectList.value ? '搜索项目…' : '搜索项目或待办…'
+  return projectList.value ? '搜索项目…' : '搜索项目、待办或笔记…'
 })
 const projectList = computed(() => route.path === '/projects' && !route.query.project)
 const query = computed(() => ui.search.trim().toLocaleLowerCase())
@@ -48,6 +53,7 @@ const results = computed(() => {
       icon: 'folder',
       projectId: p.id,
       task: undefined as Task | undefined,
+      note: undefined as WorkNote | undefined,
     }))
   const tasks = workspace.tasks
     .filter(
@@ -63,8 +69,21 @@ const results = computed(() => {
       icon: 'list',
       projectId: '',
       task: t,
+      note: undefined as WorkNote | undefined,
     }))
-  return projectList.value ? projects : [...projects, ...tasks]
+  const notes = workspace.activeNotes
+    .filter((note) => `${note.title} ${note.content}`.toLocaleLowerCase().includes(query.value))
+    .slice(0, 5)
+    .map((note) => ({
+      id: `note-${note.id}`,
+      title: note.title,
+      kind: '笔记',
+      icon: 'edit',
+      projectId: '',
+      task: undefined as Task | undefined,
+      note,
+    }))
+  return projectList.value ? projects : [...projects, ...tasks, ...notes]
 })
 const expanded = computed(
   () => focused.value && !!query.value && !projectList.value && !localSearch.value,
@@ -74,7 +93,8 @@ function choose(index: number) {
   if (!item) return
   focused.value = false
   ui.search = ''
-  if (item.task) ui.editTask(item.task)
+  if (item.note) ui.editNote(item.note)
+  else if (item.task) ui.editTask(item.task)
   else void router.push({ path: '/projects', query: { project: item.projectId } })
 }
 function move(step: number) {

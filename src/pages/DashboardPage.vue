@@ -189,11 +189,7 @@ function openProject(id: string) {
               :to="{ path: '/projects', query: { project: project.id } }"
               class="dashboard-project-row"
             >
-              <span
-                class="project-mark"
-                :style="{ color: project.color, background: project.color + '14' }"
-                ><AppIcon name="folder" :size="19"
-              /></span>
+              <span class="project-mark"><AppIcon name="folder" :size="19" color="#000000" /></span>
               <div class="dashboard-project-info">
                 <h3>{{ project.name }}</h3>
                 <p>{{ project.completed }} / {{ project.total }} 项已完成</p>

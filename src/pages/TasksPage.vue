@@ -14,6 +14,7 @@ import {
 import { useWorkspaceStore } from '../stores/workspace'
 import { useUiStore } from '../stores/ui'
 import { useTaskFiltersStore } from '../stores/task-filters'
+import { useStickyToolbar } from '../composables/useStickyToolbar'
 import { priorityLabels } from '../shared/types'
 import { defaultTaskFilters, taskDateFieldLabels, taskFilterEntry } from '../shared/task-filters'
 import AppIcon from '../components/AppIcon.vue'
@@ -31,6 +32,9 @@ const filters = computed({
   set: (value) => Object.assign(sessions.current, value),
 })
 const priorityMenu = ref(false)
+const filterAnchor = ref<HTMLElement | null>(null)
+const filterToolbar = ref<HTMLElement | null>(null)
+const { backgroundOpacity } = useStickyToolbar(filterAnchor, filterToolbar)
 const statusOptions = [
   { label: '未完成', value: 'pending' },
   { label: '进行中', value: 'doing' },
@@ -162,7 +166,12 @@ function reset() {
 
 <template>
   <section class="panel task-page" aria-label="待办事项">
-    <div class="task-filter-toolbar">
+    <div ref="filterAnchor" class="task-filter-anchor" aria-hidden="true" />
+    <div
+      ref="filterToolbar"
+      class="task-filter-toolbar"
+      :style="{ '--task-filter-background-opacity': backgroundOpacity }"
+    >
       <div class="task-filter-heading">
         <NTabs
           v-model:value="filters.status"
@@ -258,11 +267,29 @@ function reset() {
 </template>
 
 <style scoped>
+.task-filter-anchor {
+  height: 0;
+  pointer-events: none;
+}
 .task-filter-toolbar {
+  position: sticky;
+  top: calc(var(--topbar-height) + var(--page-toolbar-height, 0px));
+  z-index: 9;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-bottom: 24px;
+  margin-inline: calc(-1 * var(--page-padding-inline));
+  padding: 16px var(--page-padding-inline) 24px;
+}
+.task-filter-toolbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--surface);
+  opacity: var(--task-filter-background-opacity, 0);
 }
 .task-filter-heading,
 .task-filter-results,

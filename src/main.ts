@@ -6,6 +6,10 @@ import './styles/task-cards.css'
 import App from './App.vue'
 import { router } from './router'
 import { useThemeStore } from './stores/theme'
+import { installFocusVisibility } from './shared/focus-visibility'
+
+const stopFocusVisibility = installFocusVisibility()
+if (import.meta.hot) import.meta.hot.dispose(stopFocusVisibility)
 
 // Custom application menus handle context actions; suppress WebView/browser defaults.
 // Do not stop propagation: card and file menus still receive the event.

@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { emit } from '@tauri-apps/api/event'
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NButton, NSwitch, NInputNumber, NPopconfirm, NSelect, NTabs, NTab } from 'naive-ui'
 import { useWorkspaceStore } from '../stores/workspace'
 import { useThemeStore } from '../stores/theme'
+import { animateThemeChange } from '../shared/theme-transition'
+import type { ThemeMode } from '../theme'
 import { useRouter } from 'vue-router'
 import { preferences } from '../services/preferences'
 import {
@@ -12,13 +15,15 @@ import {
   mouseTriggerFromButton,
   captureTriggerLabel,
 } from '../shared/capture-trigger'
+import { useWorkspaceRebind } from '../composables/useWorkspaceRebind'
 import { useAppMessage } from '../composables/useAppMessage'
 import { desktopApi } from '../services/desktop'
-import type { DesktopStatus, StorageInfo } from '../services/desktop'
+import type { DesktopSettings, DesktopStatus, StorageInfo } from '../services/desktop'
 import { errorMessage } from '../shared/domain'
 import AppIcon from '../components/AppIcon.vue'
 import IconHint from '../components/IconHint.vue'
 import AboutSettings from '../components/AboutSettings.vue'
+import RecoveryDialog from '../components/RecoveryDialog.vue'
 import { useReleaseStore } from '../stores/release'
 import {
   shortcutFromKey,
@@ -27,11 +32,19 @@ import {
 } from '../shared/global-shortcuts'
 import ShortcutRecorder from '../components/ShortcutRecorder.vue'
 const workspace = useWorkspaceStore()
+const { rebinding, rebindWorkspace } = useWorkspaceRebind()
 const router = useRouter()
 const release = useReleaseStore()
 const message = useAppMessage()
 const theme = useThemeStore()
+function setAppearance(value: ThemeMode | 'system') {
+  return animateThemeChange(() => {
+    void theme.setTheme(value)
+  })
+}
 const storageInfo = ref<StorageInfo | null>(null)
+const recoveryOpen = ref(false)
+let stopRecoveryListener: (() => void) | undefined
 const strictOffline = ref(false)
 async function refreshStorage() {
   const [info, offline] = await Promise.allSettled([
@@ -41,16 +54,18 @@ async function refreshStorage() {
   if (info.status === 'fulfilled') storageInfo.value = info.value
   if (offline.status === 'fulfilled') strictOffline.value = offline.value === 'true'
 }
+watch(
+  () => workspace.status.rootPath,
+  () => {
+    void refreshStorage()
+  },
+)
 async function setStrictOffline(value: boolean) {
   await run(async () => {
     await preferences.set('strict_offline', String(value))
     strictOffline.value = value
   }, '已保存离线设置')
 }
-const savedSettings = ref('')
-const dirty = computed(
-  () => !!runtime.value && JSON.stringify(runtime.value.settings) !== savedSettings.value,
-)
 const settingsTabs = [
   { name: 'storage', label: '存储' },
   { name: 'capture', label: '快捷采集' },
@@ -84,9 +99,6 @@ async function tabKeydown(event: KeyboardEvent, name: SettingsTab) {
 const busy = ref(false)
 const runtime = ref<DesktopStatus | null>(null)
 const shortcutDefaults = computed(() => globalShortcutDefaults(runtime.value?.isMacos ?? false))
-const shortcutConflict = computed(() =>
-  runtime.value ? globalShortcutConflict(runtime.value.settings, runtime.value.isMacos) : '',
-)
 const appliedCapture = ref({ trigger: 'MouseMiddle', holdMs: 650 })
 const recording = ref(false)
 watch(recording, (active) => {
@@ -130,9 +142,9 @@ function recordMouse(event: PointerEvent) {
     message.error('当前系统仅提供五个标准鼠标按键，请使用鼠标驱动映射后录入')
     return
   }
-  runtime.value.settings.captureTrigger = trigger
   recording.value = false
   suppressTriggerClick = event.button === 0
+  void updateDesktopSetting('captureTrigger', trigger)
 }
 function recordShortcut(event: KeyboardEvent) {
   if (!recording.value || busy.value) return
@@ -144,8 +156,8 @@ function recordShortcut(event: KeyboardEvent) {
   }
   const shortcut = shortcutFromKey(event)
   if (!shortcut || !runtime.value) return
-  runtime.value.settings.captureTrigger = shortcut
   recording.value = false
+  void updateDesktopSetting('captureTrigger', shortcut)
 }
 const middleState = computed(() => {
   if (!workspace.desktop) return '请在桌面端使用快捷采集'
@@ -154,7 +166,7 @@ const middleState = computed(() => {
     runtime.value.settings.captureTrigger !== appliedCapture.value.trigger ||
     runtime.value.settings.middleHoldMs !== appliedCapture.value.holdMs
   )
-    return '采集设置已修改，保存后生效'
+    return '正在应用采集设置'
   if (!runtime.value.middlePermission) return '等待系统授权'
   return runtime.value.middleListening
     ? usesKeyboard.value
@@ -193,25 +205,45 @@ const onFocus = () => {
     void workspace.refresh()
   }
 }
-async function toggleMiddle(enabled: boolean) {
-  if (!runtime.value || busy.value) return
-  runtime.value.settings.middleCapture = enabled
-  await run(() => desktopApi.save({ ...runtime.value!.settings }))
-  await load().catch((e) => message.error(errorMessage(e)))
+function clampHoldInput(event: Event) {
+  const input = event.target as HTMLInputElement | null
+  if (!input) return
+  const value = Number(input.value)
+  if (input.value.trim() === '-' || value < 0) input.value = '0'
+  else if (value > 9999) input.value = '9999'
 }
-const operations = ref<Awaited<ReturnType<typeof desktopApi.pending>>>([])
-async function load(preserveDraft = true) {
+async function updateDesktopSetting<K extends keyof DesktopSettings>(
+  key: K,
+  value: DesktopSettings[K],
+) {
+  if (!runtime.value || busy.value || runtime.value.settings[key] === value) return
+  const previous = { ...runtime.value.settings }
+  const settings = { ...previous, [key]: value }
+  const conflict = globalShortcutConflict(settings, runtime.value.isMacos)
+  if (conflict) {
+    message.error(conflict)
+    return
+  }
+  runtime.value.settings = settings
+  await run(async () => {
+    try {
+      await desktopApi.save(settings)
+    } catch (cause) {
+      if (runtime.value) runtime.value.settings = previous
+      throw cause
+    }
+  })
+}
+async function load() {
   const status = await desktopApi.status()
   status.settings.captureTrigger ||= 'MouseMiddle'
+  status.settings.noteShortcut ??= globalShortcutDefaults(status.isMacos).noteShortcut
   status.settings.toggleShortcut ??= globalShortcutDefaults(status.isMacos).toggleShortcut
   appliedCapture.value = {
     trigger: status.settings.captureTrigger,
     holdMs: status.settings.middleHoldMs,
   }
-  const draft = preserveDraft && dirty.value ? runtime.value?.settings : null
-  runtime.value = draft ? { ...status, settings: draft } : status
-  savedSettings.value = JSON.stringify(status.settings)
-  operations.value = await desktopApi.pending()
+  runtime.value = status
 }
 async function run(action: () => Promise<unknown>, success?: string, reload = true) {
   if (busy.value) return
@@ -229,17 +261,10 @@ async function run(action: () => Promise<unknown>, success?: string, reload = tr
     busy.value = false
   }
 }
-async function recovery(action: 'export' | 'restore' | 'diagnostic') {
+async function exportDiagnostic() {
   await run(async () => {
-    const result = await desktopApi.recovery(action)
-    if (result)
-      message.success(
-        action === 'export'
-          ? `恢复稿已导出：${result}`
-          : action === 'diagnostic'
-            ? `诊断副本已导出：${result}`
-            : result,
-      )
+    const result = await desktopApi.recovery('diagnostic')
+    if (result) message.success(`诊断副本已导出：${result}`)
   })
 }
 async function selectStorage() {
@@ -253,7 +278,7 @@ async function selectStorage() {
     await workspace.refresh()
     changed = (workspace.status.bindingId ?? workspace.status.rootPath) !== previous
     runtime.value = null
-    await load(false)
+    await load()
     await refreshStorage()
     await theme.hydrate()
     if (changed) message.success(hadRoot ? '已更换存储目录' : '存储目录已设置')
@@ -290,6 +315,13 @@ onMounted(async () => {
   await load().catch((e) => message.error(errorMessage(e)))
   await refreshStorage()
   if (disposed || !workspace.desktop) return
+  stopRecoveryListener = await listen('recovery-changed', () => {
+    void refreshStorage()
+  })
+  if (disposed) {
+    stopRecoveryListener()
+    return
+  }
   statusTimer = setInterval(() => {
     void refreshMiddle()
   }, 1500)
@@ -298,6 +330,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   disposed = true
+  stopRecoveryListener?.()
   if (statusTimer) clearInterval(statusTimer)
   if (recording.value && workspace.desktop)
     void invoke('shortcut_recording', { active: false }).catch((cause) =>
@@ -347,60 +380,75 @@ onUnmounted(() => {
       <section id="storage-settings" class="panel settings-panel">
         <div class="panel-heading">
           <h2>项目存储位置</h2>
-          <AppIcon name="folder" :size="23" />
         </div>
-        <p v-if="storageInfo?.error" class="form-error" role="alert">{{ storageInfo.error }}</p>
-        <NButton v-if="storageInfo?.error" :disabled="busy" @click="recovery('diagnostic')"
-          >导出诊断副本</NButton
-        >
-        <p v-if="storageInfo?.recoveryCount" class="form-error">
-          本机有 {{ storageInfo.recoveryCount }} 个待归档的恢复文件，请先导出或归档。
-        </p>
-        <div class="storage-setting">
-          <label>当前存储位置</label>
+        <div class="setting-row storage-setting">
+          <span>当前存储位置</span>
           <div class="storage-path">
-            <IconHint :text="storageState.text">
-              <span
-                class="storage-status-icon"
-                role="img"
-                :aria-label="storageState.text"
-                tabindex="0"
-              >
-                <AppIcon :name="storageState.icon" :size="20" :color="storageState.color" />
-              </span>
-            </IconHint>
-            <code>{{ workspace.status.rootPath || '尚未选择存储位置' }}</code>
+            <div class="storage-path-value">
+              <IconHint :text="storageState.text">
+                <span
+                  class="storage-status-icon"
+                  role="img"
+                  :aria-label="storageState.text"
+                  tabindex="0"
+                >
+                  <AppIcon :name="storageState.icon" :size="20" :color="storageState.color" />
+                </span>
+              </IconHint>
+              <code>{{ workspace.status.rootPath || '尚未选择存储位置' }}</code>
+            </div>
+            <NButton
+              v-if="workspace.desktop && storageInfo?.error"
+              :disabled="busy"
+              :loading="rebinding"
+              @click="rebindWorkspace"
+              >重新绑定目录</NButton
+            >
             <NButton :disabled="busy" :loading="busy" @click="selectStorage">{{
               workspace.status.rootPath ? '更换存储目录' : '选择存储目录'
             }}</NButton>
           </div>
         </div>
+        <div v-if="storageInfo?.error" class="setting-row storage-setting">
+          <span>存储状态</span>
+          <div class="storage-setting-content">
+            <p class="form-error" role="alert">{{ storageInfo.error }}</p>
+            <NButton
+              v-if="storageInfo.state !== 'offline'"
+              :disabled="busy"
+              @click="exportDiagnostic"
+              >导出诊断副本</NButton
+            >
+          </div>
+        </div>
+        <div
+          v-if="workspace.desktop && storageInfo && storageInfo.recoveryCount > 0"
+          class="setting-row storage-setting"
+        >
+          <span>未归档内容</span>
+          <div class="storage-setting-content">
+            <span class="form-error">有 {{ storageInfo.recoveryCount }} 项未归档内容</span>
+            <NButton :disabled="busy" @click="recoveryOpen = true">处理</NButton>
+          </div>
+        </div>
       </section>
       <section class="panel settings-panel">
         <div class="panel-heading"><h2>数据管理</h2></div>
-        <div class="dialog-footer">
-          <NButton
-            :disabled="
-              busy ||
-              !workspace.desktop ||
-              storageInfo?.mode !== 'portable' ||
-              !workspace.status.available ||
-              !!workspace.status.readOnly
-            "
-            @click="importProject"
-            >导入项目副本</NButton
-          >
-        </div>
-        <div v-if="storageInfo?.recoveryCount" class="dialog-footer">
-          <NButton :disabled="busy" @click="recovery('export')">导出本机恢复稿</NButton>
-          <NPopconfirm :show-icon="false" @positive-click="recovery('restore')">
-            <template #trigger
-              ><NButton :disabled="busy || storageInfo?.state !== 'available'"
-                >恢复为未分类待办</NButton
-              ></template
+        <div class="setting-row storage-setting">
+          <span>项目副本</span>
+          <div class="storage-setting-content">
+            <NButton
+              :disabled="
+                busy ||
+                !workspace.desktop ||
+                storageInfo?.mode !== 'portable' ||
+                !workspace.status.available ||
+                !!workspace.status.readOnly
+              "
+              @click="importProject"
+              >导入项目副本</NButton
             >
-            将本机恢复稿保存为当前目录的未分类待办；恢复稿原件保留在本机归档中。
-          </NPopconfirm>
+          </div>
         </div>
         <div class="setting-row">
           <label>严格离线</label
@@ -410,32 +458,6 @@ onUnmounted(() => {
             aria-label="严格离线"
             @update:value="setStrictOffline"
           />
-        </div>
-      </section>
-      <section v-if="operations.length" class="panel settings-panel">
-        <div class="panel-heading"><h2>未完成的文件操作</h2></div>
-        <p class="setting-help">
-          检查目录后重新核对索引。目录改名会按数据库记录恢复；内部暂存文件和未登记目录会保留。
-        </p>
-        <div v-for="op in operations" :key="op.id" class="reminder-row">
-          <div class="reminder-info">
-            <strong>{{
-              op.kind === 'rename_project'
-                ? '项目改名'
-                : op.kind === 'create_project'
-                  ? '项目创建'
-                  : op.kind === 'delete_file'
-                    ? '文件删除'
-                    : '文件导入'
-            }}</strong>
-            <p class="muted">{{ op.target }}</p>
-          </div>
-          <NPopconfirm
-            :show-icon="false"
-            @positive-click="run(() => desktopApi.recover(op.id), '已重新核对并结束该记录')"
-            ><template #trigger><NButton :disabled="busy">检查并恢复</NButton></template
-            >确认已核对目录，重新扫描并处理这条中断记录？</NPopconfirm
-          >
         </div>
       </section>
     </div>
@@ -453,14 +475,14 @@ onUnmounted(() => {
             :value="runtime.settings.middleCapture"
             :disabled="!workspace.desktop || busy"
             aria-label="快捷采集"
-            @update:value="toggleMiddle"
+            @update:value="(value) => updateDesktopSetting('middleCapture', value)"
           />
         </div>
         <div class="setting-row">
           <span>触发方式</span>
           <NButton
             id="capture-trigger"
-            class="capture-trigger-button"
+            class="capture-trigger-button capture-setting-control"
             :disabled="busy"
             :type="recording ? 'primary' : 'default'"
             :aria-pressed="recording"
@@ -480,22 +502,33 @@ onUnmounted(() => {
           </NButton>
         </div>
         <div class="setting-row">
-          <label>长按时间（毫秒）</label
+          <label>长按时间</label
           ><NInputNumber
-            v-model:value="runtime.settings.middleHoldMs"
-            :min="300"
-            :max="3000"
+            class="capture-setting-control capture-hold-input"
+            :show-button="false"
+            :value="runtime.settings.middleHoldMs"
+            :disabled="busy"
+            :update-value-on-input="false"
+            @update:value="(value) => value !== null && updateDesktopSetting('middleHoldMs', value)"
+            :min="0"
+            :max="9999"
             :step="50"
             :precision="0"
-            :input-props="{ 'aria-label': '长按时间' }"
-          />
+            :input-props="{
+              'aria-label': '长按时间',
+              inputmode: 'numeric',
+              onInput: clampHoldInput,
+            }"
+          >
+            <template #suffix><span class="muted capture-hold-unit">ms</span></template>
+          </NInputNumber>
         </div>
-        <p class="setting-help" role="status">{{ middleState }}</p>
+        <p v-if="runtime.settings.middleCapture" class="setting-help" role="status">
+          {{ middleState }}
+        </p>
         <template v-if="workspace.desktop && runtime.settings.middleCapture">
           <p v-if="runtime.isMacos && !runtime.middlePermission" class="form-error">
-            请在“系统设置 → 隐私与安全性 →
-            辅助功能”中允许“WorkTodo”。列表中没有时，点击“+”添加“应用程序”中的
-            WorkTodo。授权后返回此处重新检测；如果系统要求退出应用，请从托盘退出后重新打开。
+            请在“系统设置 → 隐私与安全性 → 辅助功能”中允许 WorkTodo，然后重新检测。
           </p>
           <div class="dialog-footer">
             <NButton
@@ -522,13 +555,20 @@ onUnmounted(() => {
         <div class="setting-row">
           <span>关闭主窗口后常驻托盘</span
           ><NSwitch
-            v-model:value="runtime.settings.closeToTray"
+            :value="runtime.settings.closeToTray"
+            :disabled="busy"
+            @update:value="(value) => updateDesktopSetting('closeToTray', value)"
             aria-label="关闭主窗口后常驻托盘"
           />
         </div>
         <div class="setting-row">
           <span>后台提醒</span
-          ><NSwitch v-model:value="runtime.settings.notifications" aria-label="后台提醒" />
+          ><NSwitch
+            :value="runtime.settings.notifications"
+            :disabled="busy"
+            aria-label="后台提醒"
+            @update:value="(value) => updateDesktopSetting('notifications', value)"
+          />
         </div>
         <div class="setting-row">
           <span>开机启动</span
@@ -541,15 +581,26 @@ onUnmounted(() => {
         </div>
         <ShortcutRecorder
           id="global-shortcut"
-          v-model="runtime.settings.shortcut"
+          :model-value="runtime.settings.shortcut"
+          @update:model-value="(value) => updateDesktopSetting('shortcut', value)"
           label="快捷添加待办"
           :default-value="shortcutDefaults.shortcut"
           :is-macos="runtime.isMacos"
           :disabled="busy"
         />
         <ShortcutRecorder
+          id="note-shortcut"
+          :model-value="runtime.settings.noteShortcut"
+          @update:model-value="(value) => updateDesktopSetting('noteShortcut', value)"
+          label="快捷添加笔记"
+          :default-value="shortcutDefaults.noteShortcut"
+          :is-macos="runtime.isMacos"
+          :disabled="busy"
+        />
+        <ShortcutRecorder
           id="toggle-shortcut"
-          v-model="runtime.settings.toggleShortcut"
+          :model-value="runtime.settings.toggleShortcut"
+          @update:model-value="(value) => updateDesktopSetting('toggleShortcut', value)"
           label="显示/隐藏窗口"
           :default-value="shortcutDefaults.toggleShortcut"
           :is-macos="runtime.isMacos"
@@ -589,7 +640,7 @@ onUnmounted(() => {
             ]"
             aria-label="主题偏好"
             style="width: 214px"
-            @update:value="theme.setTheme"
+            @update:value="setAppearance"
           >
             <template #arrow><AppIcon name="down" :size="16" /></template>
           </NSelect>
@@ -606,24 +657,6 @@ onUnmounted(() => {
     >
       <AboutSettings />
     </div>
-    <div
-      v-if="runtime && (dirty || settingsTab === 'capture' || settingsTab === 'desktop')"
-      class="settings-savebar"
-    >
-      <p v-if="shortcutConflict" class="shortcut-conflict form-error" role="alert">
-        {{ shortcutConflict }}
-      </p>
-      <span :class="{ 'unsaved-label': dirty }" aria-live="polite">{{
-        dirty ? '有未保存的设置' : '设置已保存到本地'
-      }}</span>
-      <NButton v-if="dirty" :disabled="busy" @click="load(false)">还原修改</NButton>
-      <NButton
-        type="primary"
-        :loading="busy"
-        :disabled="busy || !dirty || !!shortcutConflict"
-        @click="run(() => desktopApi.save({ ...runtime!.settings }), '设置已保存')"
-        >保存桌面设置</NButton
-      >
-    </div>
+    <RecoveryDialog v-model:show="recoveryOpen" @changed="refreshStorage" />
   </div>
 </template>

@@ -1,4 +1,5 @@
 :root {
+  --sidebar-width: 232px;
   --topbar-height: 69px;
   --settings-topbar-height: 69px;
   --danger: #d03050;
@@ -65,8 +66,15 @@
   --scrollbar-thumb-active: #ffffff73;
 }
 
+@media (max-width: 1120px) {
+  :root {
+    --sidebar-width: 205px;
+  }
+}
+
 @media (max-width: 760px) {
   :root {
+    --sidebar-width: 65px;
     --topbar-height: 58px;
   }
 }
