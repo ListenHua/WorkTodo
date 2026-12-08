@@ -8,6 +8,7 @@ import AppShell from './components/AppShell.vue'
 import ProjectDialog from './components/ProjectDialog.vue'
 import FolderProjectsDialog from './components/FolderProjectsDialog.vue'
 import TaskDialog from './components/TaskDialog.vue'
+import NoteDialog from './components/NoteDialog.vue'
 import { useWorkspaceStore } from './stores/workspace'
 import { useReleaseStore } from './stores/release'
 const route = useRoute()
@@ -45,6 +46,7 @@ onMounted(() => {
       /></AppShell>
       <ProjectDialog v-if="!quick" :key="`project-${workspace.status.bindingId}`" />
       <FolderProjectsDialog v-if="!quick" :key="`folders-${workspace.status.bindingId}`" />
+      <NoteDialog v-if="!quick" :key="`note-${workspace.status.bindingId}`" />
       <TaskDialog v-if="!quick" :key="`task-${workspace.status.bindingId}`" />
     </NMessageProvider>
   </NConfigProvider>

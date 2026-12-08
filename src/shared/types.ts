@@ -53,7 +53,23 @@ export interface Task {
   dueAt?: string | null
   deletedAt?: string | null
 }
+export interface WorkNote {
+  id: string
+  projectId: string | null
+  title: string
+  content: string
+  createdAt: string
+  updatedAt: string
+  deletedAt?: string | null
+}
+export interface WorkNoteInput {
+  id?: string
+  projectId: string | null
+  title: string
+  content: string
+}
 export interface TrashRequest {
+  kind?: 'task' | 'note'
   ids: string[]
   action: 'restore' | 'purge'
   bindingId: string
@@ -103,12 +119,15 @@ export interface WorkspaceApi {
   selectRoot(): Promise<WorkspaceStatus | null>
   listProjects(): Promise<Project[]>
   createProject(input: CreateProject): Promise<Project>
+  listNotes(): Promise<WorkNote[]>
+  saveNote(input: WorkNoteInput, bindingId: string | null): Promise<WorkNote>
+  deleteNote(id: string, bindingId: string | null): Promise<void>
   listTasks(): Promise<Task[]>
   createTask(input: CreateTask): Promise<Task>
   setTaskCompleted(id: string, completed: boolean): Promise<void>
   openProjectFolder(id: string): Promise<void>
-  createFullTask(input: UpdateTask): Promise<Task>
-  updateTask(id: string, input: UpdateTask): Promise<Task>
+  createFullTask(input: UpdateTask, bindingId?: string | null): Promise<Task>
+  updateTask(id: string, input: UpdateTask, bindingId?: string | null): Promise<Task>
   trashTask(id: string, restore: boolean, toInbox?: boolean): Promise<void>
   manageTrash(request: TrashRequest): Promise<TrashResult>
   updateProject(id: string, input: CreateProject): Promise<Project>

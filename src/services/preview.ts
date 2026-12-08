@@ -3,10 +3,12 @@ import type {
   CreateTask,
   Project,
   Task,
+  WorkNote,
   WorkspaceApi,
   WorkspaceStatus,
   TrashResult,
 } from '../shared/types'
+import { validateWorkNote } from '../shared/work-notes'
 import { normalizePriority } from '../shared/task-priority'
 import { cancelPreviewReminders, previewReminders } from './preview-reminders-state'
 import { validateProjectName } from '../shared/domain'
@@ -18,7 +20,47 @@ export function createPreviewApi(): WorkspaceApi {
   let workspace: WorkspaceStatus = { rootPath: null, available: false, pendingOperations: 0 }
   const projects: Project[] = []
   const tasks: Task[] = []
+  const notes: WorkNote[] = []
   return {
+    async listNotes() {
+      return notes
+        .map((note) => ({
+          ...note,
+          projectId: projects.some((p) => p.id === note.projectId) ? note.projectId : null,
+        }))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    },
+    async saveNote(input, bindingId) {
+      if (!workspace.available || workspace.readOnly) throw new Error('请先选择可写的工作目录')
+      if ((workspace.bindingId || null) !== bindingId)
+        throw new Error('工作目录已切换，请重新打开笔记')
+      const error = validateWorkNote(input)
+      if (error) throw new Error(error)
+      if (input.projectId && !projects.some((p) => p.id === input.projectId))
+        throw new Error('关联项目不存在')
+      const previous = notes.find((n) => n.id === input.id && !n.deletedAt)
+      if (input.id && !previous) throw new Error('笔记不存在或已删除')
+      const now = new Date().toISOString()
+      const note: WorkNote = {
+        ...input,
+        title: input.title.trim(),
+        id: previous?.id || crypto.randomUUID(),
+        createdAt: previous?.createdAt || now,
+        updatedAt: now,
+        deletedAt: null,
+      }
+      if (previous) notes.splice(notes.indexOf(previous), 1, note)
+      else notes.unshift(note)
+      return { ...note }
+    },
+    async deleteNote(id, bindingId) {
+      if (!workspace.available || workspace.readOnly) throw new Error('请先选择可写的工作目录')
+      if ((workspace.bindingId || null) !== bindingId)
+        throw new Error('工作目录已切换，请重新打开笔记')
+      const index = notes.findIndex((n) => n.id === id && !n.deletedAt)
+      if (index < 0) throw new Error('笔记不存在或已删除')
+      notes[index]!.deletedAt = new Date().toISOString()
+    },
     async createFullTask(input) {
       if (
         input.reminderAt &&
@@ -103,6 +145,23 @@ export function createPreviewApi(): WorkspaceApi {
       if (restore && toInbox) task.projectId = null
     },
     async manageTrash(input) {
+      if (!workspace.available || workspace.readOnly) throw new Error('请先选择可写的工作目录')
+      if ((workspace.bindingId || 'unbound') !== input.bindingId)
+        throw new Error('工作目录已切换，请重新打开回收站')
+      if (input.kind === 'note') {
+        const result: TrashResult = { succeededIds: [], failed: [] }
+        for (const id of new Set(input.ids)) {
+          const index = notes.findIndex((note) => note.id === id && note.deletedAt)
+          if (index < 0) {
+            result.failed.push({ id, message: '笔记已恢复或不在回收站中' })
+            continue
+          }
+          if (input.action === 'purge') notes.splice(index, 1)
+          else notes[index]!.deletedAt = null
+          result.succeededIds.push(id)
+        }
+        return result
+      }
       const { attachments } = await import('./attachments')
       const result: TrashResult = { succeededIds: [], failed: [] }
       for (const id of new Set(input.ids)) {
@@ -190,6 +249,7 @@ export function createPreviewApi(): WorkspaceApi {
         task.deletedAt = task.deletedAt || now
         cancelPreviewReminders(task.id)
       }
+      for (const note of notes) if (note.projectId === id) note.projectId = null
       projects.splice(index, 1)
     },
     async setProjectStatus(id, status, policy = 'inbox') {

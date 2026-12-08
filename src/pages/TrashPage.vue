@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { menuItemProps } from '../shared/menu'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { NButton, NCheckbox, NDropdown, NModal, NSelect, NSkeleton } from 'naive-ui'
 import { useWorkspaceStore } from '../stores/workspace'
@@ -6,7 +7,8 @@ import { useUiStore } from '../stores/ui'
 import { useAppMessage } from '../composables/useAppMessage'
 import { useModalState } from '../composables/useModalState'
 import { errorMessage, localDate } from '../shared/domain'
-import type { Task, TrashRequest } from '../shared/types'
+import type { TrashRequest } from '../shared/types'
+import { collectTrashItems, createTrashRequests, type TrashItem } from '../shared/trash'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import TaskMasonry from '../components/TaskMasonry.vue'
@@ -14,9 +16,11 @@ import TaskMasonry from '../components/TaskMasonry.vue'
 const workspace = useWorkspaceStore()
 const ui = useUiStore()
 const message = useAppMessage()
-const filters = reactive({ project: '', date: 'all', sort: 'newest' })
-const trash = computed(() => workspace.tasks.filter((task) => !!task.deletedAt))
-const hasFilters = computed(() => !!ui.search.trim() || !!filters.project || filters.date !== 'all')
+const filters = reactive({ kind: '', project: '', date: 'all', sort: 'newest' })
+const trash = computed(() => collectTrashItems(workspace.tasks, workspace.notes))
+const hasFilters = computed(
+  () => !!ui.search.trim() || !!filters.kind || !!filters.project || filters.date !== 'all',
+)
 const filtered = computed(() => {
   const today = new Date(`${workspace.currentDay}T00:00:00`)
   const cutoff = new Date(today)
@@ -28,6 +32,7 @@ const filtered = computed(() => {
   const query = ui.search.trim().toLocaleLowerCase()
   return trash.value
     .filter((task) => {
+      if (filters.kind && task.kind !== filters.kind) return false
       if (
         filters.project === 'none'
           ? !!task.projectId
@@ -48,7 +53,7 @@ const filtered = computed(() => {
       return (filters.sort === 'oldest' ? -time : time) || a.id.localeCompare(b.id)
     })
 })
-const initialLoading = computed(() => workspace.loading && !workspace.tasks.length)
+const initialLoading = computed(() => workspace.loading && !trash.value.length)
 const readonly = computed(() => !!workspace.status.readOnly || !workspace.status.available)
 const selecting = ref(false)
 const selected = ref(new Set<string>())
@@ -57,19 +62,20 @@ const allSelected = computed(
 )
 const selectedTasks = computed(() => filtered.value.filter((task) => selected.value.has(task.id)))
 const busy = ref(false)
+type TrashBatch = { action: TrashRequest['action']; bindingId: string; requests: TrashRequest[] }
 const {
   show: confirmationVisible,
   data: confirmation,
   open: openConfirmation,
   close: closeConfirmation,
   afterLeave: clearConfirmation,
-} = useModalState<(TrashRequest & { title: string; description: string; button: string }) | null>(
+} = useModalState<(TrashBatch & { title: string; description: string; button: string }) | null>(
   () => null,
 )
 const operationError = ref('')
 const failures = ref<{ title: string; message: string }[]>([])
 const failureSummary = ref('')
-const context = ref<{ show: boolean; x: number; y: number; task: Task | null }>({
+const context = ref<{ show: boolean; x: number; y: number; task: TrashItem | null }>({
   show: false,
   x: 0,
   y: 0,
@@ -80,18 +86,19 @@ const contextOptions = computed(() => [
   { label: '彻底删除', key: 'purge', disabled: readonly.value || busy.value },
 ])
 
-function projectName(task: Task) {
+function projectName(task: TrashItem) {
   return workspace.projects.find((project) => project.id === task.projectId)?.name || '无所属项目'
 }
-function deletedLabel(task: Task) {
+function deletedLabel(task: TrashItem) {
   const date = new Date(task.deletedAt!)
   if (!Number.isFinite(date.getTime())) return '删除时间未知'
   return `${localDate(date)} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
-function needsInbox(task: Task) {
+function needsInbox(task: TrashItem) {
   return (
+    task.kind === 'task' &&
     !!task.projectId &&
-    ['todo', 'doing'].includes(task.status) &&
+    ['todo', 'doing'].includes(task.status || '') &&
     workspace.projects.some(
       (project) => project.id === task.projectId && project.status !== 'active',
     )
@@ -99,7 +106,7 @@ function needsInbox(task: Task) {
 }
 function resetFilters() {
   ui.search = ''
-  Object.assign(filters, { project: '', date: 'all', sort: 'newest' })
+  Object.assign(filters, { kind: '', project: '', date: 'all', sort: 'newest' })
 }
 function toggleSelection(id: string) {
   if (busy.value || readonly.value) return
@@ -119,7 +126,7 @@ function exitSelection() {
 function closeContext() {
   context.value.show = false
 }
-async function showContext(event: MouseEvent | KeyboardEvent, task: Task) {
+async function showContext(event: MouseEvent | KeyboardEvent, task: TrashItem) {
   event.preventDefault()
   event.stopPropagation()
   if (selecting.value || busy.value) return
@@ -135,60 +142,86 @@ function contextAction(key: string) {
   closeContext()
   if (task && (key === 'restore' || key === 'purge')) requestAction(key, [task])
 }
-function requestAction(action: TrashRequest['action'], tasks: Task[], clear = false) {
-  if (!tasks.length || busy.value || readonly.value) return
+function requestAction(action: TrashRequest['action'], items: TrashItem[], clear = false) {
+  if (!items.length || busy.value || readonly.value) return
   closeContext()
   operationError.value = ''
-  const rehome = action === 'restore' ? tasks.filter(needsInbox).length : 0
-  const input: TrashRequest = {
-    ids: tasks.map((task) => task.id),
+  const rehome = action === 'restore' ? items.filter(needsInbox).length : 0
+  const bindingId = workspace.status.bindingId || 'unbound'
+  const input: TrashBatch = {
     action,
-    bindingId: workspace.status.bindingId || 'unbound',
-    restoreToInbox: rehome > 0,
+    bindingId,
+    requests: createTrashRequests(items, action, bindingId, rehome > 0),
   }
   if (action === 'restore' && !rehome) {
     void execute(input)
     return
   }
+  const kinds = new Set(items.map((item) => item.kind))
+  const label = kinds.size > 1 ? '内容' : kinds.has('note') ? '笔记' : '待办'
+  const attachmentMessage = kinds.has('task') ? '本地附件文件将保留。' : ''
   openConfirmation({
     ...input,
-    title: action === 'restore' ? '恢复待办' : clear ? '清空回收站' : '彻底删除待办',
+    title: action === 'restore' ? `恢复${label}` : clear ? '清空回收站' : `彻底删除${label}`,
     button: action === 'restore' ? '恢复' : clear ? '清空回收站' : '彻底删除',
     description:
       action === 'restore'
-        ? `将恢复 ${tasks.length} 项待办，其中 ${rehome} 项的原项目已归档或结束，将恢复为无所属项目。附件将复制，原文件保留。`
+        ? `将恢复 ${items.length} 项${label}，其中 ${rehome} 项待办的原项目已归档或结束，将恢复为无所属项目。待办附件将复制，原文件保留。`
         : clear
-          ? `清空回收站中的全部 ${tasks.length} 项待办？${hasFilters.value ? '此操作包含当前筛选之外的待办。' : ''}删除后无法恢复，本地附件文件将保留。`
-          : tasks.length === 1
-            ? `彻底删除“${tasks[0]!.title}”？删除后无法恢复，本地附件文件将保留。`
-            : `彻底删除选中的 ${tasks.length} 项待办？删除后无法恢复，本地附件文件将保留。`,
+          ? `清空回收站中的全部 ${items.length} 项内容？${hasFilters.value ? '此操作包含当前筛选之外的内容。' : ''}删除后无法恢复。${attachmentMessage}`
+          : items.length === 1
+            ? `彻底删除“${items[0]!.title}”？删除后无法恢复。${attachmentMessage}`
+            : `彻底删除选中的 ${items.length} 项${label}？删除后无法恢复。${attachmentMessage}`,
   })
 }
-async function execute(input: TrashRequest) {
-  if (busy.value || readonly.value) return
+async function execute(input: TrashBatch) {
+  if (busy.value || readonly.value || (workspace.status.bindingId || 'unbound') !== input.bindingId)
+    return
   busy.value = true
   operationError.value = ''
   failures.value = []
   failureSummary.value = ''
-  const names = new Map(trash.value.map((task) => [task.id, task.title]))
+  const names = new Map(trash.value.map((item) => [item.id, item.title]))
+  let succeeded = 0
+  const failed: { title: string; message: string }[] = []
   try {
-    const result = await workspace.manageTrash(input)
+    for (const request of input.requests) {
+      if ((workspace.status.bindingId || 'unbound') !== input.bindingId) return
+      try {
+        const result = await workspace.manageTrash(request)
+        succeeded += result.succeededIds.length
+        failed.push(
+          ...result.failed.map((failure) => ({
+            title:
+              names.get(`${request.kind}:${failure.id}`) ||
+              (request.kind === 'note' ? '笔记' : '待办'),
+            message: failure.message,
+          })),
+        )
+      } catch (cause) {
+        failed.push(
+          ...request.ids.map((id) => ({
+            title:
+              names.get(`${request.kind}:${id}`) || (request.kind === 'note' ? '笔记' : '待办'),
+            message: errorMessage(cause),
+          })),
+        )
+      }
+    }
     if ((workspace.status.bindingId || 'unbound') !== input.bindingId) return
     closeConfirmation()
     const verb = input.action === 'restore' ? '恢复' : '彻底删除'
-    if (result.failed.length) {
-      failures.value = result.failed.map((failure) => ({
-        title: names.get(failure.id) || '待办',
-        message: failure.message,
-      }))
-      failureSummary.value = `已${verb} ${result.succeededIds.length} 项，${result.failed.length} 项未处理。`
-    } else message.success(`已${verb} ${result.succeededIds.length} 项待办`)
+    const kinds = new Set(input.requests.map((request) => request.kind))
+    const label = kinds.size > 1 ? '内容' : kinds.has('note') ? '笔记' : '待办'
+    if (failed.length) {
+      failures.value = failed
+      failureSummary.value = `已${verb} ${succeeded} 项，${failed.length} 项未处理。`
+    }
+    if (succeeded) message.success(`已${verb} ${succeeded} 项${label}`)
     if (!trash.value.length) {
       selecting.value = false
       selected.value = new Set()
     }
-  } catch (cause) {
-    operationError.value = errorMessage(cause)
   } finally {
     busy.value = false
   }
@@ -234,31 +267,39 @@ onBeforeUnmount(() => {
       <span class="muted" role="status">{{
         hasFilters ? `当前 ${filtered.length} 项，共 ${trash.length} 项` : `共 ${trash.length} 项`
       }}</span>
-      <div class="trash-actions">
-        <NButton
-          :disabled="readonly || busy || !trash.length || selecting"
-          @click="selecting = true"
-          >批量管理</NButton
+      <div class="trash-heading-actions">
+        <div
+          class="trash-actions"
+          :class="{ 'is-hidden': selecting }"
+          :inert="selecting"
+          :aria-hidden="selecting || undefined"
         >
-        <NButton
-          type="error"
-          :disabled="readonly || busy || !trash.length"
-          @click="requestAction('purge', trash, true)"
-          >清空回收站</NButton
+          <NButton :disabled="readonly || busy || !trash.length" @click="selecting = true"
+            >批量管理</NButton
+          >
+          <NButton
+            type="error"
+            :disabled="readonly || busy || !trash.length"
+            @click="requestAction('purge', trash, true)"
+            >清空回收站</NButton
+          >
+        </div>
+        <div
+          class="trash-actions"
+          :class="{ 'is-hidden': !selecting }"
+          :inert="!selecting"
+          :aria-hidden="!selecting || undefined"
+          role="region"
+          aria-label="回收站批量管理"
         >
-      </div>
-    </div>
-    <Teleport v-if="selecting" to="#page-toolbar">
-      <div class="trash-selection-toolbar" role="region" aria-label="回收站批量管理">
-        <NCheckbox
-          :checked="allSelected"
-          :indeterminate="!!selected.size && !allSelected"
-          :disabled="busy || readonly || !filtered.length"
-          @update:checked="selectAll"
-          >全选当前结果</NCheckbox
-        >
-        <span class="muted" role="status">已选 {{ selected.size }} 项</span>
-        <div class="trash-actions">
+          <NCheckbox
+            :checked="allSelected"
+            :indeterminate="!!selected.size && !allSelected"
+            :disabled="busy || readonly || !filtered.length"
+            @update:checked="selectAll"
+            >全选当前结果</NCheckbox
+          >
+          <span class="muted" role="status">已选 {{ selected.size }} 项</span>
           <NButton
             type="success"
             :disabled="busy || readonly || !selected.size"
@@ -274,8 +315,20 @@ onBeforeUnmount(() => {
           <NButton :disabled="busy" @click="exitSelection">退出</NButton>
         </div>
       </div>
-    </Teleport>
+    </div>
     <div class="list-toolbar trash-filters">
+      <NSelect
+        v-model:value="filters.kind"
+        aria-label="内容类型筛选"
+        :disabled="busy"
+        :options="[
+          { label: '全部类型', value: '' },
+          { label: '待办', value: 'task' },
+          { label: '笔记', value: 'note' },
+        ]"
+      >
+        <template #arrow><AppIcon name="down" :size="16" /></template>
+      </NSelect>
       <NSelect
         v-model:value="filters.project"
         aria-label="项目筛选"
@@ -342,39 +395,47 @@ onBeforeUnmount(() => {
         @keydown="$event.code === 'ContextMenu' && showContext($event, task)"
       >
         <div class="task-card-header">
-          <NCheckbox
-            v-if="selecting"
-            :checked="selected.has(task.id)"
-            :disabled="busy || readonly"
-            :aria-label="`选择 ${task.title}`"
-            @click.stop
-            @update:checked="toggleSelection(task.id)"
-          />
           <h3 class="trash-title">{{ task.title }}</h3>
-          <NDropdown
-            v-if="!selecting"
-            trigger="click"
-            :options="contextOptions"
-            @select="(key) => requestAction(key as 'restore' | 'purge', [task])"
-          >
-            <button
-              type="button"
-              class="icon-button task-more"
-              :aria-label="`更多操作 ${task.title}`"
+          <div class="trash-card-control">
+            <NCheckbox
+              v-if="selecting"
+              :checked="selected.has(task.id)"
               :disabled="busy || readonly"
+              :aria-label="`选择 ${task.title}`"
+              @click.stop
+              @update:checked="toggleSelection(task.id)"
+            />
+            <NDropdown
+              :node-props="menuItemProps"
+              v-else
+              trigger="click"
+              :options="contextOptions"
+              @select="(key) => requestAction(key as 'restore' | 'purge', [task])"
             >
-              <AppIcon name="more" :size="20" />
-            </button>
-          </NDropdown>
+              <button
+                type="button"
+                class="icon-button task-more"
+                :aria-label="`更多操作 ${task.title}`"
+                :disabled="busy || readonly"
+              >
+                <AppIcon name="more" :size="20" />
+              </button>
+            </NDropdown>
+          </div>
         </div>
         <p v-if="task.description?.trim()" class="task-card-description trash-description">
           {{ task.description }}
         </p>
         <div class="task-metadata">
+          <span
+            ><AppIcon :name="task.kind === 'note' ? 'edit' : 'list'" :size="13" />{{
+              task.kind === 'note' ? '笔记' : '待办'
+            }}</span
+          >
           <span><AppIcon name="folder" :size="13" />{{ projectName(task) }}</span>
           <span><AppIcon name="clock" :size="13" />删除于 {{ deletedLabel(task) }}</span>
         </div>
-        <div v-if="!selecting" class="trash-card-actions">
+        <div class="trash-card-actions" :inert="selecting || undefined">
           <NButton
             size="small"
             type="success"
@@ -406,8 +467,8 @@ onBeforeUnmount(() => {
       :x="context.x"
       :y="context.y"
       :options="contextOptions"
-      :menu-props="() => ({ role: 'menu', 'aria-label': '回收站待办操作' })"
-      :node-props="() => ({ role: 'menuitem' })"
+      :menu-props="() => ({ role: 'menu', 'aria-label': '回收站内容操作' })"
+      :node-props="menuItemProps"
       placement="bottom-start"
       @select="contextAction"
       @clickoutside="closeContext"
@@ -430,15 +491,17 @@ onBeforeUnmount(() => {
     >
       <p class="trash-confirmation">{{ confirmation?.description }}</p>
       <p v-if="operationError" class="form-error" role="alert">{{ operationError }}</p>
-      <template #action>
-        <NButton :disabled="busy" @click="closeConfirmation">取消</NButton>
-        <NButton
-          :type="confirmation?.action === 'restore' ? 'success' : 'error'"
-          :loading="busy"
-          :disabled="readonly"
-          @click="confirmationVisible && confirmation && execute(confirmation)"
-          >{{ confirmation?.button }}</NButton
-        >
+      <template #footer>
+        <div class="dialog-footer">
+          <NButton :disabled="busy" @click="closeConfirmation">取消</NButton>
+          <NButton
+            :type="confirmation?.action === 'restore' ? 'success' : 'error'"
+            :loading="busy"
+            :disabled="readonly"
+            @click="confirmationVisible && confirmation && execute(confirmation)"
+            >{{ confirmation?.button }}</NButton
+          >
+        </div>
       </template>
     </NModal>
   </section>
@@ -446,8 +509,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .trash-heading,
-.trash-actions,
-.trash-selection-toolbar {
+.trash-actions {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -457,18 +519,27 @@ onBeforeUnmount(() => {
   margin-bottom: 20px;
   font-size: 12px;
 }
+.trash-heading > [role='status'] {
+  flex-shrink: 0;
+}
+.trash-heading-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+}
 .trash-actions {
+  grid-area: 1 / 1;
   flex-wrap: wrap;
+  justify-content: flex-end;
 }
-.trash-selection-toolbar {
-  flex-wrap: wrap;
-  padding: 12px 24px;
-  border-block: 1px solid var(--border);
-  background: var(--surface);
-  font-size: 12px;
+.trash-actions > [role='status'] {
+  white-space: nowrap;
 }
-.trash-selection-toolbar .trash-actions {
-  margin-left: auto;
+/* Both action groups reserve the same space, including when narrow windows wrap. */
+.trash-actions.is-hidden {
+  visibility: hidden;
+  pointer-events: none;
 }
 .trash-filters {
   flex-wrap: wrap;
@@ -480,6 +551,17 @@ onBeforeUnmount(() => {
 }
 .trash-card.is-selecting {
   cursor: pointer;
+}
+.trash-card-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 26px;
+  height: 26px;
+  margin: -3px -5px 0 0;
+}
+.trash-card.is-selecting .trash-card-actions {
+  visibility: hidden;
 }
 .trash-card.is-selected {
   box-shadow: inset 0 0 0 2px var(--accent);
@@ -535,6 +617,9 @@ onBeforeUnmount(() => {
 @media (max-width: 560px) {
   .trash-heading {
     flex-wrap: wrap;
+  }
+  .trash-heading-actions {
+    flex-basis: 100%;
   }
   .trash-filters > :deep(.n-select) {
     width: min(150px, 100%);

@@ -168,11 +168,16 @@ async function hide() {
   }
 }
 async function removeImage() {
+  if (busy.value || !hasImage.value) return
+  busy.value = true
   try {
     if (desktop) await invoke('capture_discard', { bindingId })
     clearImage()
+    message.success('图片已移除')
   } catch (cause) {
     error.value = errorMessage(cause)
+  } finally {
+    busy.value = false
   }
 }
 function clearImage() {
@@ -251,7 +256,7 @@ async function save() {
     if (input.reminderAt && desktop) {
       try {
         if ((await desktopApi.notificationRequest()) !== 'granted')
-          message.info('待办已保存，请在提醒中心开启系统通知')
+          message.info('待办已保存，请前往“提醒”开启系统通知')
       } catch (cause) {
         message.error(errorMessage(cause))
       }
@@ -384,7 +389,9 @@ onUnmounted(() => {
       <img v-if="preview" :src="preview" alt="采集图片" class="capture-preview" />
       <div class="dialog-footer capture-actions">
         <NButton :disabled="busy || !draftReady" @click="read">读取剪贴板</NButton>
-        <NButton v-if="hasImage" :disabled="busy" @click="removeImage">移除图片</NButton>
+        <NButton v-if="hasImage" type="error" :disabled="busy" @click="removeImage"
+          >移除图片</NButton
+        >
         <NButton :disabled="busy || !draftReady" @click="discard">放弃草稿</NButton>
       </div>
     </TaskForm>

@@ -12,6 +12,8 @@ import type {
   CreateProject,
   CreateTask,
   UpdateTask,
+  WorkNote,
+  WorkNoteInput,
   Project,
   Task,
   WorkspaceStatus,
@@ -25,6 +27,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const orderedProjects = computed(() => sortProjects(projects.value, projectSort.value))
   const sortingProjects = ref(false)
   const tasks = ref<Task[]>([])
+  const notes = ref<WorkNote[]>([])
+  const activeNotes = computed(() => notes.value.filter((note) => !note.deletedAt))
   const loading = ref(true)
   const error = ref('')
   const currentDay = ref(localDate())
@@ -51,11 +55,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     error.value = ''
     syncClock()
     try {
-      const [nextStatus, nextProjects, nextTasks, nextSort] = await Promise.allSettled([
+      const [nextStatus, nextProjects, nextTasks, nextSort, nextNotes] = await Promise.allSettled([
         api.getStatus(),
         api.listProjects(),
         api.listTasks(),
         preferences.get('project_sort'),
+        api.listNotes(),
       ])
       if (version !== refreshVersion) return
       if (nextStatus.status === 'rejected') throw nextStatus.reason
@@ -66,7 +71,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         ...task,
         priority: normalizePriority(task.priority),
       }))
-      const failure = [nextProjects, nextTasks, nextSort].find(
+      notes.value = nextNotes.status === 'fulfilled' ? nextNotes.value : []
+      const failure = [nextProjects, nextTasks, nextSort, nextNotes].find(
         (result) => result.status === 'rejected',
       )
       if (failure?.status === 'rejected') error.value = errorMessage(failure.reason)
@@ -75,6 +81,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     } finally {
       if (version === refreshVersion) loading.value = false
     }
+  }
+  async function saveNote(input: WorkNoteInput, bindingId: string | null) {
+    const note = await api.saveNote(input, bindingId)
+    await refresh()
+    if (desktop) void emit('workspace-changed')
+    return note
+  }
+  async function deleteNote(id: string, bindingId: string | null) {
+    await api.deleteNote(id, bindingId)
+    await refresh()
+    if (desktop) void emit('workspace-changed')
   }
   async function selectRoot() {
     const next = await api.selectRoot()
@@ -93,16 +110,20 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (desktop) void emit('workspace-changed')
     return task
   }
-  async function createFullTask(input: UpdateTask) {
-    const task = await api.createFullTask(input)
+  async function createFullTask(input: UpdateTask, bindingId = status.value.bindingId || null) {
+    const task = await api.createFullTask(input, bindingId)
     if (!desktop && input.reminderAt) await reminders.schedule(task.id, input.reminderAt)
     await refresh()
     if (desktop) void emit('workspace-changed')
     return task
   }
-  async function updateTask(id: string, input: UpdateTask) {
+  async function updateTask(
+    id: string,
+    input: UpdateTask,
+    bindingId = status.value.bindingId || null,
+  ) {
     const old = tasks.value.find((t) => t.id === id)
-    await api.updateTask(id, input)
+    await api.updateTask(id, input, bindingId)
     try {
       if (!desktop && old && old.projectId !== input.projectId)
         await attachments.movePreview(id, input.projectId)
@@ -215,6 +236,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     sortingProjects,
     saveProjectSort,
     tasks,
+    notes,
+    activeNotes,
+    saveNote,
+    deleteNote,
     loading,
     error,
     currentDay,

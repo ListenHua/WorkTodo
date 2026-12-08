@@ -26,7 +26,11 @@ export function shortcutFromKey(event: {
 
 export function globalShortcutDefaults(isMacos: boolean) {
   const modifiers = isMacos ? 'Control+Super' : 'Control+Alt'
-  return { shortcut: `${modifiers}+KeyD`, toggleShortcut: `${modifiers}+KeyE` }
+  return {
+    shortcut: `${modifiers}+KeyD`,
+    toggleShortcut: `${modifiers}+KeyE`,
+    noteShortcut: `${modifiers}+KeyX`,
+  }
 }
 
 export function normalizeShortcut(value: string, isMacos: boolean) {
@@ -70,6 +74,7 @@ export function globalShortcutConflict(
   settings: {
     shortcut: string
     toggleShortcut: string
+    noteShortcut: string
     captureTrigger: string
   },
   isMacos: boolean,
@@ -77,6 +82,7 @@ export function globalShortcutConflict(
   const bindings = [
     { name: '快捷添加待办', value: settings.shortcut },
     { name: '显示/隐藏窗口', value: settings.toggleShortcut },
+    { name: '快捷添加笔记', value: settings.noteShortcut },
     {
       name: '快捷采集',
       value: settings.captureTrigger.startsWith('Mouse') ? '' : settings.captureTrigger,

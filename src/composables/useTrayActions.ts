@@ -10,9 +10,15 @@ import { useWorkspaceStore } from '../stores/workspace'
 import { useAppMessage } from './useAppMessage'
 
 type TrayAction =
-  'quick-add-task' | 'add-task' | 'view-tasks' | 'add-project' | 'view-projects' | 'settings'
+  | 'add-note'
+  | 'quick-add-task'
+  | 'add-task'
+  | 'view-tasks'
+  | 'add-project'
+  | 'view-projects'
+  | 'settings'
 
-export function useTrayActions(openContextTask: () => boolean) {
+export function useTrayActions(openContextTask: () => boolean, openNote: () => void) {
   const router = useRouter()
   const ui = useUiStore()
   const workspace = useWorkspaceStore()
@@ -26,6 +32,12 @@ export function useTrayActions(openContextTask: () => boolean) {
     const actions = await invoke<TrayAction[]>('tray_take_actions')
     for (const action of actions) {
       if (closed) return
+      if (action === 'add-note') {
+        await workspace.refresh()
+        await nextTick()
+        if (!closed && !ui.noteDialog && !ui.taskDialog && !ui.projectDialog) openNote()
+        continue
+      }
       if (action === 'quick-add-task') {
         await workspace.refresh()
         await nextTick()
@@ -35,6 +47,7 @@ export function useTrayActions(openContextTask: () => boolean) {
       }
       ui.projectDialog = false
       ui.taskDialog = false
+      ui.noteDialog = false
       ui.search = ''
       const path =
         action === 'settings'

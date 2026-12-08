@@ -4,10 +4,18 @@ import { createPreviewApi } from './preview'
 
 export const desktop = isTauri()
 const nativeApi: WorkspaceApi = {
-  createFullTask: (input) => invoke('tasks_create_full', { input }),
-  updateTask: (id, input) => invoke('tasks_update', { id, input }),
+  listNotes: () => invoke('notes_list'),
+  saveNote: (input, bindingId) => invoke('notes_save', { input, bindingId: bindingId || '' }),
+  deleteNote: (id, bindingId) => invoke('notes_delete', { id, bindingId: bindingId || '' }),
+  createFullTask: (input, bindingId) =>
+    invoke('tasks_create_full', { input, bindingId: bindingId ?? '' }),
+  updateTask: (id, input, bindingId) =>
+    invoke('tasks_update', { id, input, bindingId: bindingId ?? '' }),
   trashTask: (id, restore, toInbox = false) => invoke('tasks_trash', { id, restore, toInbox }),
-  manageTrash: (request) => invoke('tasks_manage_trash', { input: request }),
+  manageTrash: (request) =>
+    invoke(request.kind === 'note' ? 'notes_manage_trash' : 'tasks_manage_trash', {
+      input: request,
+    }),
   deleteProject: (id, deleteFiles = false) => invoke('projects_delete', { id, deleteFiles }),
   updateProject: (id, input) => invoke('projects_update', { id, input }),
   setProjectPinned: (id, pinned) => invoke('projects_set_pinned', { id, pinned }),

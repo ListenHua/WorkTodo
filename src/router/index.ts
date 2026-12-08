@@ -23,9 +23,14 @@ export const router = createRouter({
       meta: { title: '待办', filter: 'all' },
     },
     {
+      path: '/notes',
+      component: () => import('../pages/NotesPage.vue'),
+      meta: { title: '笔记' },
+    },
+    {
       path: '/projects',
       component: () => import('../pages/ProjectsPage.vue'),
-      meta: { title: '项目空间' },
+      meta: { title: '项目' },
     },
     {
       path: '/settings',
@@ -40,7 +45,7 @@ export const router = createRouter({
     {
       path: '/reminders',
       component: () => import('../pages/RemindersPage.vue'),
-      meta: { title: '提醒中心' },
+      meta: { title: '提醒' },
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],

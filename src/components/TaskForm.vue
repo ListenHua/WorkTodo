@@ -13,9 +13,11 @@ const props = withDefaults(
     disabled?: boolean
     editing?: boolean
     originalProjectId?: string | null
+    showFooter?: boolean
+    submitLabel?: string
     error?: string
   }>(),
-  { busy: false, disabled: false, editing: false, error: '' },
+  { busy: false, disabled: false, editing: false, error: '', showFooter: true },
 )
 const form = defineModel<TaskFormValue>({ required: true })
 defineEmits<{ submit: []; cancel: [] }>()
@@ -105,16 +107,16 @@ const projectOptions = computed(() => [
       </NRadioGroup>
       <DateField v-model="form.dueAt" label="截止时间" datetime :disabled="busy || disabled" />
       <DateField v-model="form.reminderAt" label="提醒时间" datetime :disabled="busy || disabled" />
-      <small v-if="editing" class="muted">已有提醒在提醒中心管理；此处可新增提醒。</small>
+      <small v-if="editing" class="muted">已有提醒在提醒管理；此处可新增提醒。</small>
       <slot name="advanced" />
     </div>
     <slot />
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-    <div class="dialog-footer task-dialog-footer">
+    <div v-if="showFooter" class="dialog-footer task-dialog-footer">
       <NButton attr-type="button" :disabled="busy" @click="$emit('cancel')">取消</NButton>
-      <NButton type="primary" attr-type="submit" :disabled="disabled" :loading="busy"
-        >保存待办</NButton
-      >
+      <NButton type="primary" attr-type="submit" :disabled="disabled" :loading="busy">{{
+        submitLabel || '保存待办'
+      }}</NButton>
     </div>
   </form>
 </template>

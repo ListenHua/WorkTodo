@@ -19,6 +19,7 @@ export interface DesktopSettings {
   closeToTray: boolean
   shortcut: string
   toggleShortcut: string
+  noteShortcut: string
   middleCapture: boolean
   middleHoldMs: number
   captureTrigger: string
@@ -82,10 +83,18 @@ export const reminders = {
         readAt: null,
       })
   },
-  async action(id: string, action: 'read' | 'dismiss' | 'snooze' | 'retry') {
-    if (desktop) return invoke<void>('reminders_action', { id, action })
+  async action(
+    id: string,
+    action: 'read' | 'dismiss' | 'snooze' | 'retry' | 'delete',
+    bindingId?: string,
+  ) {
+    if (desktop) return invoke<void>('reminders_action', { id, action, bindingId })
     const entry = entries.find((r) => r.id === id)
     if (!entry) throw new Error('提醒不存在')
+    if (action === 'delete') {
+      entries.splice(entries.indexOf(entry), 1)
+      return
+    }
     if (action === 'retry') {
       const tasks = await api.listTasks()
       const projects = await api.listProjects()
@@ -125,6 +134,9 @@ export interface WorkspaceEntry {
   directoryMerge?: import('../shared/types').ProjectDirectoryMerge
 }
 export const desktopApi = {
+  async rebindRoot(): Promise<import('../shared/types').WorkspaceStatus | null> {
+    return desktop ? invoke('workspace_rebind_root') : null
+  },
   async entries(): Promise<WorkspaceEntry[]> {
     return desktop ? invoke('workspace_entries') : []
   },
@@ -134,7 +146,7 @@ export const desktopApi = {
   async storage(): Promise<StorageInfo | null> {
     return desktop ? invoke('storage_info') : null
   },
-  async recovery(action: 'export' | 'restore' | 'diagnostic'): Promise<string | null> {
+  async recovery(action: 'diagnostic'): Promise<string | null> {
     return desktop ? invoke('storage_recovery_action', { action }) : null
   },
   async clearCache() {
@@ -157,10 +169,10 @@ export const desktopApi = {
   async save(input: DesktopSettings) {
     if (
       !Number.isInteger(input.middleHoldMs) ||
-      input.middleHoldMs < 300 ||
-      input.middleHoldMs > 3000
+      input.middleHoldMs < 0 ||
+      input.middleHoldMs > 9999
     )
-      throw new Error('长按时间需为 300–3000 毫秒的整数')
+      throw new Error('长按时间需为 0–9999 毫秒的整数')
     if (desktop) await invoke('desktop_save', { input })
     else {
       const conflict = globalShortcutConflict(input, previewMacos)

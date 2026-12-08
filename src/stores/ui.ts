@@ -1,9 +1,22 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { Task, Project } from '../shared/types'
+import type { Task, Project, WorkNote } from '../shared/types'
 export const useUiStore = defineStore('ui', () => {
   const editingTask = ref<Task | null>(null)
   const editingProject = ref<Project | null>(null)
+  const editingNote = ref<WorkNote | null>(null)
+  const noteDialog = ref(false)
+  const defaultNoteProjectId = ref<string | null>(null)
+  function newNote(projectId: string | null = null) {
+    editingNote.value = null
+    defaultNoteProjectId.value = projectId
+    noteDialog.value = true
+  }
+  function editNote(note: WorkNote) {
+    editingNote.value = note
+    defaultNoteProjectId.value = null
+    noteDialog.value = true
+  }
   const captureText = ref('')
   const search = ref('')
   const projectDialog = ref(false)
@@ -31,6 +44,11 @@ export const useUiStore = defineStore('ui', () => {
   }
   return {
     search,
+    editingNote,
+    noteDialog,
+    defaultNoteProjectId,
+    newNote,
+    editNote,
     projectDialog,
     folderProjectsDialog,
     taskDialog,
