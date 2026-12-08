@@ -74,11 +74,11 @@ async function clean() {
     })
     if (!current()) return
     result.value = outcome
+    if (outcome.succeeded.length) message.success(`已清理 ${outcome.succeeded.length} 个依赖目录`)
     await Promise.all([code.inspect(projectId, codeId), code.scan(projectId, codeId)])
     if (!current()) return
     if (!outcome.failed.length) {
       show.value = false
-      message.success(`已清理 ${outcome.succeeded.length} 个依赖目录`)
     } else {
       const failed = new Set(outcome.failed.map((item) => item.path))
       targets.value = (code.entry(projectId, codeId).usage?.dependencies || targets.value).filter(

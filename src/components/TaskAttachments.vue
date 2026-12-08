@@ -7,8 +7,8 @@ import { attachments } from '../services/attachments'
 import { filesApi } from '../services/files'
 import { desktop } from '../services/api'
 import { errorMessage } from '../shared/domain'
-import { canPreviewFile, formatFileSize } from '../shared/files'
-import type { ProjectFile } from '../shared/files'
+import { canPreviewFile, formatFileSize, sourceName } from '../shared/files'
+import type { ProjectFile, FileSource } from '../shared/files'
 import { useAppMessage } from '../composables/useAppMessage'
 const props = defineProps<{ taskId: string; projectId: string | null }>()
 const message = useAppMessage()
@@ -28,8 +28,13 @@ const options = computed(() =>
     .map((f) => ({ label: f.name, value: f.id })),
 )
 async function load() {
-  files.value = await attachments.list(props.taskId)
-  available.value = await filesApi.scan(props.projectId || '__inbox__')
+  const taskId = props.taskId
+  const projectId = props.projectId || '__inbox__'
+  const scanned = await filesApi.scan(projectId)
+  const linked = await attachments.list(taskId)
+  if (gone || taskId !== props.taskId || projectId !== (props.projectId || '__inbox__')) return
+  available.value = scanned
+  files.value = linked
 }
 watch(
   () => props.taskId,
@@ -37,36 +42,62 @@ watch(
   { immediate: true },
 )
 async function run(action: () => Promise<unknown>, success = '') {
+  if (busy.value) return
   busy.value = true
   try {
     await action()
-    await load()
     if (success) message.success(success)
+    await load()
   } catch (e) {
     message.error(errorMessage(e))
   } finally {
     busy.value = false
   }
 }
+async function importAttachments(sources: FileSource[]) {
+  if (busy.value || !sources.length) return
+  const taskId = props.taskId
+  busy.value = true
+  let imported = 0
+  const failures: string[] = []
+  try {
+    for (const source of sources) {
+      if (gone || props.taskId !== taskId) break
+      try {
+        await attachments.import(taskId, source)
+        imported++
+      } catch (cause) {
+        failures.push(`${sourceName(source)}：${errorMessage(cause)}`)
+      }
+    }
+    if (gone || props.taskId !== taskId) return
+    if (imported) message.success(`已添加 ${imported} 个附件`)
+    if (failures.length) message.error(`${failures.length} 个附件添加失败：${failures.join('；')}`)
+    await load()
+  } catch (cause) {
+    if (!gone) message.error(errorMessage(cause))
+  } finally {
+    busy.value = false
+  }
+}
 async function pick() {
+  if (busy.value) return
   if (!desktop) {
     input.value?.click()
     return
   }
-  const paths = await filesApi.pick()
-  if (!paths.length) return
-  await run(async () => {
-    for (const path of paths) await attachments.import(props.taskId, { kind: 'native', path })
-  }, `已添加 ${paths.length} 个附件`)
+  try {
+    const paths = await filesApi.pick()
+    if (!gone) await importAttachments(paths.map((path) => ({ kind: 'native', path })))
+  } catch (cause) {
+    if (!gone) message.error(errorMessage(cause))
+  }
 }
 async function upload(event: Event) {
   const el = event.target as HTMLInputElement
   const chosen = Array.from(el.files || [])
   el.value = ''
-  if (!chosen.length) return
-  await run(async () => {
-    for (const file of chosen) await attachments.import(props.taskId, { kind: 'browser', file })
-  }, `已添加 ${chosen.length} 个附件`)
+  await importAttachments(chosen.map((file) => ({ kind: 'browser', file })))
 }
 watch(previewVisible, (show) => {
   if (!show) previewRequest++
@@ -123,7 +154,7 @@ onUnmounted(() => {
           run(async () => {
             await attachments.link(taskId, picked!)
             picked = null
-          })
+          }, '附件已关联')
         "
         >关联</NButton
       >
@@ -132,7 +163,11 @@ onUnmounted(() => {
       <li v-for="file in files" :key="file.id">
         <button type="button" class="text-button" @click="open(file)">
           {{ file.name }}</button><small>{{ formatFileSize(file.size) }}</small
-        ><NButton text :disabled="busy" @click="run(() => attachments.link(taskId, file.id, true))"
+        ><NButton
+          text
+          type="error"
+          :disabled="busy"
+          @click="run(() => attachments.link(taskId, file.id, true), '附件关联已移除')"
           >解除关联</NButton
         >
       </li>

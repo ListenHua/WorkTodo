@@ -186,7 +186,7 @@ async function create() {
       @action="newProject"
     />
     <template #footer>
-      <div class="folder-actions">
+      <div class="dialog-footer">
         <NButton :disabled="busy" @click="ui.folderProjectsDialog = false">取消</NButton>
         <NButton
           type="primary"
@@ -242,10 +242,5 @@ async function create() {
 }
 .folder-options .form-error {
   margin: 6px 0 0 24px;
-}
-.folder-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
 }
 </style>

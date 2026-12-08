@@ -150,6 +150,7 @@ onBeforeUnmount(() => code.cancel(props.projectId, props.codeId))
               </NButton>
             </IconHint>
             <NButton
+              type="error"
               :disabled="
                 !desktop ||
                 !workspace.status.available ||

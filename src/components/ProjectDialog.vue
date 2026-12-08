@@ -3,7 +3,7 @@ import IconHint from './IconHint.vue'
 import AppIcon from './AppIcon.vue'
 import { useAppMessage } from '../composables/useAppMessage'
 import { useModalState } from '../composables/useModalState'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { NButton, NModal, NInput, NSelect } from 'naive-ui'
 import { useUiStore } from '../stores/ui'
 import { useWorkspaceStore } from '../stores/workspace'
@@ -13,6 +13,7 @@ import AppColorPicker from './AppColorPicker.vue'
 import { validateProjectTags } from '../shared/project-tags'
 import { projectDirectoryConflict } from '../shared/project-directory'
 import type { CreateProject, Project, ProjectTag, ProjectDirectoryConflict } from '../shared/types'
+import { desktopApi, type WorkspaceEntry } from '../services/desktop'
 import { projectColors } from '../shared/types'
 const ui = useUiStore()
 const workspace = useWorkspaceStore()
@@ -25,6 +26,37 @@ const status = ref<Project['status']>('active')
 const pendingPolicy = ref<'inbox' | 'complete' | 'cancel'>('inbox')
 const busy = ref(false)
 const error = ref('')
+const directoryName = ref<string | null>(null)
+const directories = ref<WorkspaceEntry[]>([])
+const loadingDirectories = ref(false)
+const selectedDirectory = computed(() =>
+  directories.value.find((entry) => entry.name === directoryName.value),
+)
+let directoryRequest = 0
+async function loadDirectories() {
+  const request = ++directoryRequest
+  const binding = workspace.status.bindingId
+  directories.value = []
+  if (ui.editingProject || !workspace.desktop) return
+  loadingDirectories.value = true
+  try {
+    const entries = await desktopApi.entries()
+    if (request !== directoryRequest || !ui.projectDialog || binding !== workspace.status.bindingId)
+      return
+    directories.value = entries.filter(
+      (entry) =>
+        entry.directory && entry.directoryMerge && entry.name.toLocaleLowerCase() !== 'files',
+    )
+  } catch (cause) {
+    if (request === directoryRequest) error.value = errorMessage(cause)
+  } finally {
+    if (request === directoryRequest) loadingDirectories.value = false
+  }
+}
+function chooseDirectory(value: string | null) {
+  directoryName.value = value
+  if (selectedDirectory.value) name.value = selectedDirectory.value.name
+}
 const {
   show: mergeVisible,
   data: pendingMerge,
@@ -36,6 +68,8 @@ watch(
   () => [ui.projectDialog, ui.editingProject?.id] as const,
   ([open]) => {
     closeMerge()
+    directoryRequest++
+    directoryName.value = null
     if (open) {
       name.value = ui.editingProject?.name || ''
       description.value = ui.editingProject?.description || ''
@@ -44,6 +78,7 @@ watch(
       status.value = ui.editingProject?.status || 'active'
       pendingPolicy.value = 'inbox'
       error.value = ''
+      void loadDirectories()
     }
   },
 )
@@ -53,6 +88,9 @@ async function save() {
   try {
     const input: CreateProject = {
       name: name.value,
+      ...(selectedDirectory.value?.directoryMerge
+        ? { directoryMerge: selectedDirectory.value.directoryMerge }
+        : {}),
       description: description.value,
       color: color.value,
       tags: validateProjectTags(tags.value),
@@ -124,10 +162,28 @@ async function confirmMerge() {
       </button>
     </template>
     <form class="dialog-form" @submit.prevent="save">
+      <template v-if="!ui.editingProject && workspace.desktop">
+        <label for="project-directory">项目目录</label>
+        <NSelect
+          id="project-directory"
+          aria-label="项目目录"
+          :value="directoryName"
+          :loading="loadingDirectories"
+          :disabled="busy"
+          clearable
+          filterable
+          placeholder="新建目录或选择已有目录"
+          :options="directories.map((entry) => ({ label: entry.name, value: entry.name }))"
+          @update:value="chooseDirectory"
+        >
+          <template #arrow><AppIcon name="down" :size="16" /></template>
+        </NSelect>
+      </template>
       <label for="project-name">项目名称</label
       ><NInput
         :input-props="{ id: 'project-name' }"
         v-model:value="name"
+        :disabled="busy || !!selectedDirectory"
         placeholder="例如：农田管理"
         maxlength="100"
         show-count

@@ -9,6 +9,16 @@ export interface ProjectFile {
   kind: 'image' | 'document' | 'other'
 }
 
+export interface ProjectDirectory {
+  id: string
+  projectId: string
+  name: string
+  relativePath: string
+  kind: 'directory'
+  status: 'available'
+}
+export type ProjectFileEntry = ProjectFile | ProjectDirectory
+
 export type FileSource = { kind: 'native'; path: string } | { kind: 'browser'; file: File }
 export interface ImportProgress {
   copied: number
@@ -17,18 +27,27 @@ export interface ImportProgress {
 export interface ProjectFilesApi {
   list(projectId: string): Promise<ProjectFile[]>
   scan(projectId: string): Promise<ProjectFile[]>
+  directories(projectId: string): Promise<string[]>
+  createDirectory(
+    projectId: string,
+    parent: string,
+    name: string,
+    bindingId: string | null,
+  ): Promise<string>
   pick(): Promise<string[]>
   importFile(
     projectId: string,
     source: FileSource,
     requestId: string,
     onProgress: (progress: ImportProgress) => void,
+    directory?: string,
   ): Promise<ProjectFile>
   copy?(projectId: string, id: string, target: string): Promise<ProjectFile>
   cancel(requestId: string): Promise<void>
   remove(projectId: string, id: string): Promise<'recycled' | 'removed'>
   preview(projectId: string, file: ProjectFile): Promise<Blob>
   open(projectId: string, id: string, reveal: boolean): Promise<void>
+  revealDirectory(projectId: string, path: string): Promise<void>
 }
 
 export const imageLimit = 20 * 1024 * 1024

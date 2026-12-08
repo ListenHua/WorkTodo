@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { menuItemProps } from '../shared/menu'
 import { compareProjectTasks } from '../shared/task-priority'
 import IconHint from '../components/IconHint.vue'
 import { useAppMessage } from '../composables/useAppMessage'
@@ -13,6 +14,7 @@ import { errorMessage, progress } from '../shared/domain'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import TaskList from '../components/TaskList.vue'
+import NotesPage from './NotesPage.vue'
 import ProjectFiles from '../components/ProjectFiles.vue'
 import ProjectCodeSpace from '../components/ProjectCodeSpace.vue'
 import ProjectLinks from '../components/ProjectLinks.vue'
@@ -217,7 +219,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', closeContextMenu)
 })
 const selectedTab = computed(() =>
-  ['files', 'links', 'code'].includes(String(route.query.view))
+  ['files', 'links', 'code', 'notes'].includes(String(route.query.view))
     ? String(route.query.view)
     : 'tasks',
 )
@@ -235,7 +237,7 @@ function selectTab(view: string) {
   if (sorting.value) cancelSorting()
   void router.replace({ query: { ...route.query, view } })
 }
-function focusTab(view: 'tasks' | 'code' | 'files' | 'links') {
+function focusTab(view: 'tasks' | 'notes' | 'code' | 'files' | 'links') {
   selectTab(view)
   document.getElementById(`project-${view}-tab`)?.focus()
 }
@@ -261,6 +263,7 @@ const projectTasks = computed(() =>
           <NTab
             v-for="(tab, index) in [
               { key: 'tasks', label: '待办' },
+              { key: 'notes', label: '笔记' },
               { key: 'code', label: '代码空间' },
               { key: 'files', label: '文件' },
               { key: 'links', label: '链接' },
@@ -271,10 +274,10 @@ const projectTasks = computed(() =>
             role="tab"
             :tabindex="selectedTab === tab.key ? 0 : -1"
             @keydown.right.prevent="
-              focusTab((['tasks', 'code', 'files', 'links'] as const)[(index + 1) % 4]!)
+              focusTab((['tasks', 'notes', 'code', 'files', 'links'] as const)[(index + 1) % 5]!)
             "
             @keydown.left.prevent="
-              focusTab((['tasks', 'code', 'files', 'links'] as const)[(index + 3) % 4]!)
+              focusTab((['tasks', 'notes', 'code', 'files', 'links'] as const)[(index + 4) % 5]!)
             "
             @keydown.home.prevent="focusTab('tasks')"
             @keydown.end.prevent="focusTab('links')"
@@ -312,6 +315,14 @@ const projectTasks = computed(() =>
     >
       <ProjectLinks :project="selected" />
     </div>
+    <div
+      v-else-if="selectedTab === 'notes'"
+      id="project-notes-panel"
+      role="tabpanel"
+      aria-labelledby="project-notes-tab"
+    >
+      <NotesPage :key="selected.id" :project-id="selected.id" />
+    </div>
     <section
       v-else
       id="project-tasks-panel"
@@ -343,7 +354,7 @@ const projectTasks = computed(() =>
     ref="projectSpace"
     class="project-space"
     :class="{ 'is-sorting-projects': sorting, 'is-dragging-project': draggingId }"
-    aria-label="项目空间"
+    aria-label="项目"
     tabindex="0"
     @pointermove="moveDrag"
     @pointerup="finishDrag"
@@ -367,7 +378,7 @@ const projectTasks = computed(() =>
               :options="sortModeOptions"
               :disabled="workspace.sortingProjects || !!draggingId"
               :menu-props="() => ({ role: 'menu', 'aria-label': '排序方式选项' })"
-              :node-props="() => ({ role: 'menuitem' })"
+              :node-props="menuItemProps"
               @select="changeMode"
             >
               <NButton
@@ -475,15 +486,8 @@ const projectTasks = computed(() =>
       :x="contextPosition.x"
       :y="contextPosition.y"
       :options="contextOptions"
-      :menu-props="
-        () => ({ role: 'menu', 'aria-label': contextProject ? '项目操作' : '项目空间操作' })
-      "
-      :node-props="
-        (option) => ({
-          role: 'menuitem',
-          'aria-disabled': option.disabled ? ('true' as const) : ('false' as const),
-        })
-      "
+      :menu-props="() => ({ role: 'menu', 'aria-label': contextProject ? '项目操作' : '项目操作' })"
+      :node-props="menuItemProps"
       placement="bottom-start"
       @select="selectContextAction"
       @clickoutside="closeContextMenu"
@@ -516,8 +520,10 @@ const projectTasks = computed(() =>
       项目文件夹及其中的数据与文件将永久删除，无法通过回收站恢复。
     </p>
     <template #action>
-      <NButton :disabled="deleting" @click="closeDelete">取消</NButton>
-      <NButton type="error" :loading="deleting" @click="confirmDeleteProject">删除项目</NButton>
+      <div class="dialog-footer">
+        <NButton :disabled="deleting" @click="closeDelete">取消</NButton>
+        <NButton type="error" :loading="deleting" @click="confirmDeleteProject">删除项目</NButton>
+      </div>
     </template>
   </NModal>
 </template>

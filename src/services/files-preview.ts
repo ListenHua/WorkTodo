@@ -12,6 +12,7 @@ import type { ProjectFile, ProjectFilesApi } from '../shared/files'
 export function createFilesPreview(
   projectExists: (id: string) => Promise<boolean>,
 ): ProjectFilesApi {
+  const folders = new Map<string, Set<string>>()
   const entries = new Map<string, { record: ProjectFile; file: File }>()
   async function requireProject(id: string) {
     if (!(await projectExists(id))) throw new Error('项目不存在')
@@ -25,10 +26,36 @@ export function createFilesPreview(
   return {
     list,
     scan: list,
+    async directories(projectId) {
+      await requireProject(projectId)
+      return [...(folders.get(projectId) || [])].sort()
+    },
+    async createDirectory(projectId, parent, name) {
+      await requireProject(projectId)
+      const invalid = validateFileName(name)
+      if (invalid) throw new Error(invalid)
+      if (parent && !folders.get(projectId)?.has(parent)) throw new Error('文件夹不存在')
+      const path = parent ? `${parent}/${name}` : name
+      const existing = [
+        ...(folders.get(projectId) || []),
+        ...(await list(projectId)).map((file) => file.relativePath),
+      ]
+      if (
+        existing.some(
+          (value) =>
+            value.normalize('NFC').toLocaleLowerCase() ===
+            path.normalize('NFC').toLocaleLowerCase(),
+        )
+      )
+        throw new Error('同名文件或文件夹已存在')
+      if (!folders.has(projectId)) folders.set(projectId, new Set())
+      folders.get(projectId)!.add(path)
+      return path
+    },
     async pick() {
       return []
     },
-    async importFile(projectId, source, _requestId, progress) {
+    async importFile(projectId, source, _requestId, progress, directory = '') {
       await requireProject(projectId)
       if (source.kind !== 'browser') throw new Error('浏览器预览无法读取本地文件路径')
       const file = source.file
@@ -37,15 +64,22 @@ export function createFilesPreview(
       const limit = fileKind(file.name) === 'image' ? imageLimit : fileLimit
       if (file.size > limit)
         throw new Error(limit === imageLimit ? '图片不能超过 20 MB' : '文件不能超过 200 MB')
+      if (directory && !folders.get(projectId)?.has(directory)) throw new Error('文件夹不存在')
+      const prefix = directory ? `${directory}/` : ''
       const name = uniqueFileName(
         file.name,
-        (await list(projectId)).map((entry) => entry.relativePath),
+        [
+          ...(await list(projectId)).map((entry) => entry.relativePath),
+          ...(folders.get(projectId) || []),
+        ]
+          .filter((path) => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
+          .map((path) => path.slice(prefix.length)),
       )
       const record: ProjectFile = {
         id: crypto.randomUUID(),
         projectId,
         name,
-        relativePath: name,
+        relativePath: `${prefix}${name}`,
         size: file.size,
         modifiedAt: new Date(file.lastModified).toISOString(),
         kind: fileKind(name),
@@ -91,6 +125,9 @@ export function createFilesPreview(
     },
     async open() {
       throw new Error('请在桌面端打开或定位本地项目文件')
+    },
+    async revealDirectory() {
+      throw new Error('请在桌面端定位本地项目文件夹')
     },
   }
 }

@@ -99,7 +99,13 @@ async function save() {
     }
     if (current(token)) {
       show.value = false
-      message.success(data.mode === 'delete' ? '已删除代码关联，本地文件已保留' : '代码目录已保存')
+      message.success(
+        data.mode === 'delete'
+          ? '已删除代码关联，本地文件已保留'
+          : data.mode === 'add'
+            ? '代码目录已关联'
+            : '代码目录已保存',
+      )
     }
   } catch (cause) {
     if (current(token)) error.value = errorMessage(cause)

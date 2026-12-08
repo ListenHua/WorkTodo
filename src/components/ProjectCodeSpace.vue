@@ -149,7 +149,7 @@ function onTabKeydown(event: KeyboardEvent, id: string) {
             quaternary
             circle
             size="small"
-            class="code-directory-delete"
+            type="error"
             :aria-label="`删除代码关联：${selected.name}`"
             :disabled="disabled"
             @click="open('delete')"
@@ -190,9 +190,6 @@ function onTabKeydown(event: KeyboardEvent, id: string) {
 .code-directory-tabs {
   flex: 1;
   min-width: 0;
-}
-.code-directory-delete:hover {
-  color: var(--danger);
 }
 .code-directory-tabs :deep(.n-tabs-tab:focus-visible) {
   outline: 2px solid var(--accent);

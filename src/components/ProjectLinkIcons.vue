@@ -54,11 +54,12 @@ async function open(link: ProjectLink) {
           :key="link.id"
           class="project-link-overflow-item"
           :disabled="disabled"
-          :title="link.name"
           :aria-label="`打开链接 ${link.name}`"
           @click.stop="open(link)"
         >
-          <ProjectLinkIcon :link="link" /><span>{{ link.name }}</span
+          <ProjectLinkIcon :link="link" /><span class="project-link-overflow-label">{{
+            link.name
+          }}</span
           ><AppIcon name="external" :size="15" />
         </button>
       </div>

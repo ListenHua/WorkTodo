@@ -1,25 +1,18 @@
 <script setup lang="ts">
+import { menuItemProps } from '../shared/menu'
 import IconHint from './IconHint.vue'
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import {
-  NButton,
-  NCheckbox,
-  NDropdown,
-  NInput,
-  NModal,
-  NProgress,
-  NSelect,
-  NPopconfirm,
-} from 'naive-ui'
+import { NButton, NCheckbox, NDropdown, NInput, NModal, NProgress, NSelect } from 'naive-ui'
 import type { UnlistenFn } from '@tauri-apps/api/event'
 import { emit } from '@tauri-apps/api/event'
 import { useAppMessage } from '../composables/useAppMessage'
 import { useModalState } from '../composables/useModalState'
 import { desktop } from '../services/api'
-import { filesApi, fileVersions } from '../services/files'
+import { filesApi } from '../services/files'
+import { listenFileDrop } from '../services/file-drop'
 import { errorMessage } from '../shared/domain'
 import { canPreviewFile, formatFileSize, sourceName } from '../shared/files'
-import type { FileSource, ProjectFile } from '../shared/files'
+import type { FileSource, ProjectFile, ProjectDirectory, ProjectFileEntry } from '../shared/files'
 import { useWorkspaceStore } from '../stores/workspace'
 import AppIcon from './AppIcon.vue'
 import EmptyState from './EmptyState.vue'
@@ -28,19 +21,66 @@ const props = defineProps<{ projectId: string }>()
 const workspace = useWorkspaceStore()
 const message = useAppMessage()
 const files = ref<ProjectFile[]>([])
-const changedIds = ref<string[]>([])
-async function acceptChanges() {
+const directories = ref<string[]>([])
+const currentDirectory = ref('')
+const folderModal = ref(false)
+const folderName = ref('')
+const folderError = ref('')
+const creatingFolder = ref(false)
+const breadcrumbs = computed(() =>
+  currentDirectory.value
+    .split('/')
+    .filter(Boolean)
+    .map((name, index, parts) => ({ name, path: parts.slice(0, index + 1).join('/') })),
+)
+function openDirectory(path: string) {
+  if (busy.value || selecting.value) return
+  currentDirectory.value = path
+  search.value = ''
+  page.value = 1
+  selectedIds.value = new Set()
+  closeContextMenu()
+}
+function matchesDirectory(path: string) {
+  return (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '') === currentDirectory.value
+}
+function newDirectory() {
+  folderName.value = ''
+  folderError.value = ''
+  folderModal.value = true
+}
+async function createDirectory() {
+  if (creatingFolder.value || !folderName.value.trim()) return
+  const projectId = props.projectId
+  const bindingId = workspace.status.bindingId ?? null
+  creatingFolder.value = true
+  folderError.value = ''
   try {
-    await fileVersions.accept(props.projectId, changedIds.value)
+    await filesApi.createDirectory(
+      projectId,
+      currentDirectory.value,
+      folderName.value.trim(),
+      bindingId,
+    )
+    if (
+      disposed ||
+      projectId !== props.projectId ||
+      bindingId !== (workspace.status.bindingId ?? null)
+    )
+      return
+    message.success('文件夹已创建')
+    folderModal.value = false
     await refresh()
-    message.success('已确认当前文件版本')
   } catch (cause) {
-    message.error(errorMessage(cause))
+    folderError.value = errorMessage(cause)
+  } finally {
+    creatingFolder.value = false
   }
 }
 const loading = ref(false)
 const error = ref('')
 const search = ref('')
+const searchQuery = computed(() => search.value.trim().toLocaleLowerCase())
 const filter = ref('all')
 function resetFilters() {
   search.value = ''
@@ -51,6 +91,8 @@ const pageSize = 50
 const dropArea = ref<HTMLElement>()
 const fileInput = ref<HTMLInputElement>()
 const dragging = ref(false)
+const dragDropError = ref('')
+const initializingDrop = ref(false)
 const picking = ref(false)
 const working = ref(false)
 const stopped = ref(false)
@@ -65,13 +107,40 @@ const filters = [
 const visibleFiles = computed(() =>
   files.value.filter(
     (file) =>
+      file.status === 'available' &&
       (filter.value === 'all' || file.kind === filter.value) &&
-      file.relativePath.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()),
+      (!!searchQuery.value || matchesDirectory(file.relativePath)) &&
+      file.name.toLocaleLowerCase().includes(searchQuery.value),
   ),
 )
-const pageCount = computed(() => Math.max(1, Math.ceil(visibleFiles.value.length / pageSize)))
+const visibleDirectories = computed<ProjectDirectory[]>(() =>
+  filter.value !== 'all'
+    ? []
+    : directories.value
+        .filter(
+          (path) =>
+            (!!searchQuery.value || matchesDirectory(path)) &&
+            (path.split('/').pop() || path).toLocaleLowerCase().includes(searchQuery.value),
+        )
+        .map((path) => ({
+          id: `directory:${path}`,
+          projectId: props.projectId,
+          name: path.split('/').pop() || path,
+          relativePath: path,
+          kind: 'directory',
+          status: 'available',
+        })),
+)
+const visibleEntries = computed<ProjectFileEntry[]>(() => [
+  ...visibleDirectories.value,
+  ...visibleFiles.value,
+])
+const pageCount = computed(() => Math.max(1, Math.ceil(visibleEntries.value.length / pageSize)))
+const pagedEntries = computed(() =>
+  visibleEntries.value.slice((page.value - 1) * pageSize, page.value * pageSize),
+)
 const pagedFiles = computed(() =>
-  visibleFiles.value.slice((page.value - 1) * pageSize, page.value * pageSize),
+  pagedEntries.value.filter((entry): entry is ProjectFile => entry.kind !== 'directory'),
 )
 const selecting = ref(false)
 const selectedIds = ref(new Set<string>())
@@ -114,7 +183,7 @@ watch(pageCount, (count) => {
 
 const contextVisible = ref(false)
 const contextVersion = ref(0)
-const contextFile = ref<ProjectFile>()
+const contextFile = ref<ProjectFileEntry>()
 let contextRow: HTMLElement | undefined
 const contextPosition = ref({ x: 0, y: 0 })
 const {
@@ -128,7 +197,9 @@ const deleteMode = ref<'single' | 'batch'>('single')
 const deleteFailures = ref<{ file: ProjectFile; error: string }[]>([])
 const deleteProgress = ref(0)
 const deleting = ref(false)
-const busy = computed(() => working.value || deleting.value || loading.value)
+const busy = computed(
+  () => working.value || deleting.value || loading.value || creatingFolder.value,
+)
 const deleteTitle = computed(() => (deleteMode.value === 'batch' ? '批量删除文件' : '删除文件'))
 const deleteFile = computed(() => deleteTargets.value[0])
 function beginSelection() {
@@ -162,6 +233,10 @@ function afterDeleteLeave() {
 const menuIcon = (name: string) => () => h(AppIcon, { name, size: 18 })
 const contextOptions = computed(() => {
   const file = contextFile.value
+  if (file?.kind === 'directory')
+    return [
+      { label: '打开文件夹所在位置', key: 'reveal', icon: menuIcon('folder'), disabled: !desktop },
+    ]
   const unavailable = !file || file.status === 'missing'
   return [
     {
@@ -188,7 +263,7 @@ const contextOptions = computed(() => {
     },
   ]
 })
-async function showContextMenu(event: MouseEvent | KeyboardEvent, file: ProjectFile) {
+async function showContextMenu(event: MouseEvent | KeyboardEvent, file: ProjectFileEntry) {
   if (deleting.value) return
   event.preventDefault()
   event.stopPropagation()
@@ -212,6 +287,10 @@ function selectContextAction(key: string) {
   const file = contextFile.value
   contextVisible.value = false
   if (!file) return
+  if (file.kind === 'directory') {
+    if (key === 'reveal') void revealDirectory(file)
+    return
+  }
   if (key === 'open') void open(file)
   if (key === 'reveal') void open(file, true)
   if (key === 'preview') void preview(file)
@@ -286,6 +365,7 @@ function onContextScroll(event: Event) {
 watch([search, filter, page], closeContextMenu)
 
 interface ImportJob {
+  directory: string
   id: string
   source: FileSource
   name: string
@@ -317,8 +397,12 @@ async function refresh(scan = true) {
       const latest = await filesApi.scan(props.projectId)
       if (!disposed) files.value = latest
     }
-    const changed = await fileVersions.changed(props.projectId)
-    if (!disposed) changedIds.value = changed
+    const folders = await filesApi.directories(props.projectId)
+    if (!disposed) {
+      directories.value = folders
+      if (currentDirectory.value && !folders.includes(currentDirectory.value))
+        currentDirectory.value = ''
+    }
   } catch (cause) {
     if (!disposed) error.value = errorMessage(cause)
   } finally {
@@ -350,6 +434,7 @@ function enqueue(sources: FileSource[]) {
   jobs.value.push(
     ...sources.map((source): ImportJob => ({
       id: crypto.randomUUID(),
+      directory: currentDirectory.value,
       source,
       name: sourceName(source),
       status: 'queued',
@@ -389,6 +474,7 @@ async function processQueue() {
               void filesApi.cancel(current.id).catch(() => {})
             }
           },
+          current.directory,
         )
         current.status = 'done'
         current.percent = 100
@@ -505,6 +591,13 @@ async function preview(file: ProjectFile) {
     if (request === previewRequest && previewVisible.value) previewLoading.value = false
   }
 }
+async function revealDirectory(directory: ProjectDirectory) {
+  try {
+    await filesApi.revealDirectory(directory.projectId, directory.relativePath)
+  } catch (cause) {
+    if (!disposed) error.value = errorMessage(cause)
+  }
+}
 async function open(file: ProjectFile, reveal = false) {
   try {
     await filesApi.open(props.projectId, file.id, reveal)
@@ -521,15 +614,14 @@ function modifiedAt(value: string) {
     minute: '2-digit',
   })
 }
-onMounted(async () => {
-  void refresh()
-  window.addEventListener('scroll', onContextScroll, true)
-  window.addEventListener('resize', closeContextMenu)
-  window.addEventListener('blur', closeContextMenu)
-  if (!desktop) return
+function refreshOnFocus() {
+  if (!busy.value) void refresh()
+}
+async function initializeFileDrop() {
+  if (!desktop || disposed || initializingDrop.value || unlisten) return
+  initializingDrop.value = true
   try {
-    const { getCurrentWebview } = await import('@tauri-apps/api/webview')
-    const stop = await getCurrentWebview().onDragDropEvent(({ payload }) => {
+    const stop = await listenFileDrop((payload) => {
       if (disposed) return
       if (payload.type === 'leave') {
         dragging.value = false
@@ -547,13 +639,31 @@ onMounted(async () => {
       }
     })
     if (disposed) stop()
-    else unlisten = stop
-  } catch {
-    if (!disposed) error.value = '暂时无法拖入文件，请使用“添加文件”'
+    else {
+      unlisten = stop
+      dragDropError.value = ''
+    }
+  } catch (cause) {
+    console.error('[WorkTodo] 项目文件拖拽初始化失败', cause)
+    if (!disposed) {
+      dragging.value = false
+      dragDropError.value = errorMessage(cause)
+    }
+  } finally {
+    if (!disposed) initializingDrop.value = false
   }
+}
+onMounted(() => {
+  void refresh()
+  window.addEventListener('focus', refreshOnFocus)
+  window.addEventListener('scroll', onContextScroll, true)
+  window.addEventListener('resize', closeContextMenu)
+  window.addEventListener('blur', closeContextMenu)
+  void initializeFileDrop()
 })
 onBeforeUnmount(() => {
   disposed = true
+  window.removeEventListener('focus', refreshOnFocus)
   window.removeEventListener('scroll', onContextScroll, true)
   window.removeEventListener('resize', closeContextMenu)
   window.removeEventListener('blur', closeContextMenu)
@@ -574,14 +684,12 @@ onBeforeUnmount(() => {
     @dragleave.self="dragging = false"
     @drop.prevent.stop="browserDrop"
   >
-    <div class="files-toolbar" :class="{ 'files-toolbar-selecting': selecting }">
+    <div class="files-toolbar">
       <div class="file-filters">
-        <span class="file-count" aria-label="文件数量" role="status"
-          >{{ visibleFiles.length }} 个文件</span
-        >
         <NInput
           v-model:value="search"
-          placeholder="搜索文件…"
+          placeholder="搜索整个项目目录…"
+          aria-label="搜索整个项目目录的文件"
           :disabled="deleting"
           clearable
           class="file-search"
@@ -600,42 +708,68 @@ onBeforeUnmount(() => {
         </NSelect>
       </div>
       <div class="file-actions">
-        <NPopconfirm v-if="changedIds.length" :show-icon="false" @positive-click="acceptChanges">
-          <template #trigger
-            ><NButton :disabled="busy">确认变更（{{ changedIds.length }}）</NButton></template
-          >
-          将当前磁盘上的文件确认为新版本，更新备份校验摘要。请先确认文件已完整同步。
-        </NPopconfirm>
-        <NButton
-          v-if="!selecting"
-          type="error"
-          secondary
-          :disabled="busy || !files.length"
-          @click="beginSelection"
-          ><AppIcon name="delete" :size="17" />批量删除</NButton
+        <div
+          class="file-action-group"
+          :class="{ 'is-hidden': selecting }"
+          :inert="selecting"
+          :aria-hidden="selecting || undefined"
+          role="group"
+          aria-label="文件操作"
         >
-        <NButton
-          v-else
-          type="error"
-          secondary
-          :disabled="busy || !selectedFiles.length"
-          @click="requestDelete(selectedFiles, 'batch')"
-          ><AppIcon name="delete" :size="17" />删除所选</NButton
+          <IconHint text="刷新" :disabled="selecting">
+            <NButton
+              quaternary
+              circle
+              aria-label="刷新"
+              :disabled="busy"
+              :loading="loading"
+              @click="refresh()"
+            >
+              <template #icon><AppIcon name="refresh" :size="19" /></template>
+            </NButton>
+          </IconHint>
+          <IconHint text="批量删除" :disabled="selecting">
+            <NButton
+              quaternary
+              circle
+              type="error"
+              aria-label="批量删除"
+              :disabled="busy || !files.length || !!workspace.status.readOnly"
+              @click="beginSelection"
+              ><AppIcon name="delete" :size="19" />
+            </NButton>
+          </IconHint>
+          <IconHint text="新建文件夹" :disabled="selecting">
+            <NButton
+              quaternary
+              circle
+              aria-label="新建文件夹"
+              :disabled="busy || !!workspace.status.readOnly"
+              @click="newDirectory"
+              ><AppIcon name="new-folder-line" :size="19" />
+            </NButton>
+          </IconHint>
+          <IconHint text="添加文件" :disabled="selecting">
+            <NButton
+              quaternary
+              circle
+              aria-label="添加文件"
+              :disabled="loading || deleting || creatingFolder || !!workspace.status.readOnly"
+              :loading="picking"
+              @click="choose"
+            >
+              <template #icon><AppIcon name="file-new-line" :size="19" /></template>
+            </NButton>
+          </IconHint>
+        </div>
+        <div
+          class="file-action-group"
+          :class="{ 'is-hidden': !selecting }"
+          :inert="!selecting"
+          :aria-hidden="!selecting || undefined"
+          role="group"
+          aria-label="文件批量删除"
         >
-        <NButton type="primary" :disabled="loading || deleting" :loading="picking" @click="choose"
-          ><AppIcon name="plus" :size="17" />添加文件</NButton
-        >
-        <NButton
-          v-if="selecting"
-          text
-          :disabled="deleting"
-          aria-label="取消批量删除"
-          @click="endSelection"
-          >取消</NButton
-        >
-      </div>
-      <div v-if="selecting && files.length" class="file-selection-bar">
-        <div class="file-selection-actions">
           <NCheckbox
             :checked="pageSelected"
             :indeterminate="pageIndeterminate"
@@ -644,12 +778,18 @@ onBeforeUnmount(() => {
             @update:checked="selectPage"
             >全选当前页</NCheckbox
           >
-          <span
-            v-if="selectedFiles.length"
-            class="file-selection-count"
-            role="status"
-            aria-label="已选文件数量"
+          <span class="file-selection-count" role="status" aria-label="已选文件数量"
             >已选 {{ selectedFiles.length }} 项</span
+          >
+          <NButton
+            type="error"
+            secondary
+            :disabled="busy || !selectedFiles.length || !!workspace.status.readOnly"
+            @click="requestDelete(selectedFiles, 'batch')"
+            ><AppIcon name="delete" :size="17" />删除所选</NButton
+          >
+          <NButton :disabled="deleting" aria-label="取消批量删除" @click="endSelection"
+            >取消</NButton
           >
         </div>
       </div>
@@ -663,6 +803,22 @@ onBeforeUnmount(() => {
       @change="selected"
     />
     <p v-if="error" class="form-error files-error" role="alert">{{ error }}</p>
+    <div v-if="dragDropError" class="file-drop-warning" role="alert">
+      <div class="file-drop-warning-heading">
+        <span>拖入文件未启用，可重试或通过“添加文件”导入。</span>
+        <NButton
+          size="small"
+          :loading="initializingDrop"
+          :disabled="initializingDrop"
+          @click="initializeFileDrop"
+          >重试拖入</NButton
+        >
+      </div>
+      <details>
+        <summary>查看错误详情</summary>
+        <pre>{{ dragDropError }}</pre>
+      </details>
+    </div>
     <p v-if="workspace.status.pendingOperations" class="form-error files-error">
       有未完成的文件操作，请检查项目目录；未完成的副本不会进入文件列表。
     </p>
@@ -685,8 +841,31 @@ onBeforeUnmount(() => {
         />
       </div>
     </div>
+    <nav class="file-breadcrumbs" aria-label="文件路径">
+      <button type="button" :disabled="busy || selecting" @click="openDirectory('')">
+        全部文件
+      </button>
+      <template v-for="crumb in breadcrumbs" :key="crumb.path">
+        <span>/</span>
+        <button
+          type="button"
+          :disabled="busy || selecting"
+          :aria-current="crumb.path === currentDirectory ? 'location' : undefined"
+          @click="openDirectory(crumb.path)"
+        >
+          {{ crumb.name }}
+        </button>
+      </template>
+    </nav>
     <EmptyState
-      v-if="!files.length && !loading && !error"
+      v-if="
+        !visibleFiles.length &&
+        !visibleDirectories.length &&
+        !loading &&
+        !error &&
+        !search.trim() &&
+        filter === 'all'
+      "
       class="file-drop-empty"
       kind="files"
       title="暂无文件"
@@ -694,26 +873,31 @@ onBeforeUnmount(() => {
       :disabled="picking || working || deleting || !!workspace.status.readOnly"
       @action="choose"
     />
-    <template v-else-if="visibleFiles.length">
+    <template v-else-if="visibleEntries.length">
       <div class="file-list" role="list" aria-label="文件列表">
         <article
-          v-for="file in pagedFiles"
+          v-for="file in pagedEntries"
           :key="file.id"
           class="file-row"
           :class="{
             'file-missing': file.status === 'missing',
             'file-selected': selectedIds.has(file.id),
+            'file-directory-row': file.kind === 'directory' && !busy && !selecting,
           }"
           role="listitem"
           tabindex="0"
           aria-haspopup="menu"
           :aria-label="file.name"
+          @click="file.kind === 'directory' && openDirectory(file.relativePath)"
+          @keydown.enter.self.prevent="
+            file.kind === 'directory' && openDirectory(file.relativePath)
+          "
           @contextmenu="showContextMenu($event, file)"
           @keydown.shift.f10.prevent.stop="showContextMenu($event, file)"
           @keydown="$event.code === 'ContextMenu' && showContextMenu($event, file)"
         >
           <NCheckbox
-            v-if="selecting"
+            v-if="selecting && file.kind !== 'directory'"
             class="file-checkbox"
             :checked="selectedIds.has(file.id)"
             :disabled="busy"
@@ -722,12 +906,27 @@ onBeforeUnmount(() => {
             @click.stop
             @keydown.stop
           />
+          <span v-else-if="selecting" class="file-checkbox-placeholder" aria-hidden="true" />
           <span class="file-type-icon"
-            ><AppIcon :name="file.kind === 'image' ? 'image' : 'file'" :size="25"
+            ><AppIcon
+              :name="
+                file.kind === 'directory' ? 'folder' : file.kind === 'image' ? 'image' : 'file'
+              "
+              :size="25"
           /></span>
           <div class="file-info">
             <button
-              v-if="canPreviewFile(file)"
+              v-if="file.kind === 'directory'"
+              class="file-name"
+              :title="file.relativePath"
+              :disabled="busy || selecting"
+              :aria-label="`打开文件夹 ${file.name}`"
+              @click.stop="openDirectory(file.relativePath)"
+            >
+              {{ file.name }}
+            </button>
+            <button
+              v-else-if="canPreviewFile(file)"
               class="file-name"
               :title="file.relativePath"
               @click="preview(file)"
@@ -736,16 +935,26 @@ onBeforeUnmount(() => {
             </button>
             <span v-else class="file-name" :title="file.relativePath">{{ file.name }}</span>
             <p class="file-meta">
-              <span>{{ formatFileSize(file.size) }}</span><span>{{
-                modifiedAt(file.modifiedAt)
-              }}</span
-              ><span v-if="file.relativePath !== file.name">{{ file.relativePath }}</span>
+              <span v-if="file.kind === 'directory'">文件夹</span>
+              <template v-else>
+                <span>{{ formatFileSize(file.size) }}</span><span>{{
+                  modifiedAt(file.modifiedAt)
+                }}</span>
+              </template>
+              <span v-if="file.relativePath !== file.name">{{ file.relativePath }}</span>
             </p>
           </div>
           <span v-if="file.status === 'missing'" class="file-missing-label">文件缺失</span>
-          <span v-else-if="changedIds.includes(file.id)" class="file-missing-label"
-            >文件已变化</span
-          >
+          <div v-else-if="file.kind === 'directory'" class="file-row-actions">
+            <button
+              v-if="desktop"
+              class="icon-button"
+              :aria-label="`打开文件夹所在位置 ${file.name}`"
+              @click.stop="revealDirectory(file)"
+            >
+              <AppIcon name="folder" :size="18" />
+            </button>
+          </div>
           <div v-else class="file-row-actions">
             <IconHint text="预览" v-if="canPreviewFile(file)"
               ><button class="icon-button" :aria-label="`预览 ${file.name}`" @click="preview(file)">
@@ -769,13 +978,7 @@ onBeforeUnmount(() => {
         </article>
       </div>
       <div v-if="pageCount > 1" class="files-pagination">
-        <div class="file-actions">
-          <NPopconfirm v-if="changedIds.length" :show-icon="false" @positive-click="acceptChanges">
-            <template #trigger
-              ><NButton :disabled="busy">确认变更（{{ changedIds.length }}）</NButton></template
-            >
-            将当前磁盘上的文件确认为新版本，更新备份校验摘要。请先确认文件已完整同步。
-          </NPopconfirm>
+        <div class="file-pagination-actions">
           <NButton size="small" :disabled="deleting || page === 1" @click="page--">上一页</NButton>
           <span class="file-meta">{{ page }} / {{ pageCount }}</span>
           <NButton size="small" :disabled="deleting || page === pageCount" @click="page++"
@@ -785,7 +988,9 @@ onBeforeUnmount(() => {
       </div>
     </template>
     <EmptyState
-      v-else-if="files.length && !loading"
+      v-else-if="
+        !visibleDirectories.length && !loading && !error && (search.trim() || filter !== 'all')
+      "
       kind="search"
       title="没有找到匹配的文件"
       action-label="点击清除筛选"
@@ -795,6 +1000,39 @@ onBeforeUnmount(() => {
       <AppIcon name="upload" :size="30" />松开即可添加
     </p>
   </section>
+  <NModal
+    v-model:show="folderModal"
+    preset="card"
+    title="新建文件夹"
+    style="width: min(420px, calc(100vw - 32px))"
+    :mask-closable="!creatingFolder"
+    :closable="!creatingFolder"
+    :close-on-esc="!creatingFolder"
+  >
+    <form @submit.prevent="createDirectory">
+      <label for="new-folder-name">文件夹名称</label>
+      <NInput
+        id="new-folder-name"
+        v-model:value="folderName"
+        :disabled="creatingFolder"
+        placeholder="输入文件夹名称"
+        autofocus
+        maxlength="255"
+        style="margin-top: 8px"
+      />
+      <p v-if="folderError" class="form-error" role="alert">{{ folderError }}</p>
+      <div class="dialog-footer">
+        <NButton :disabled="creatingFolder" @click="folderModal = false">取消</NButton
+        ><NButton
+          type="primary"
+          attr-type="submit"
+          :loading="creatingFolder"
+          :disabled="!folderName.trim()"
+          >创建文件夹</NButton
+        >
+      </div>
+    </form>
+  </NModal>
   <NDropdown
     :key="contextVersion"
     trigger="manual"
@@ -803,13 +1041,7 @@ onBeforeUnmount(() => {
     :y="contextPosition.y"
     :options="contextOptions"
     :menu-props="() => ({ role: 'menu', 'aria-label': '文件操作' })"
-    :node-props="
-      (option) => ({
-        role: 'menuitem',
-        class: option.key === 'delete' ? 'file-menu-delete' : '',
-        'aria-disabled': option.disabled ? ('true' as const) : ('false' as const),
-      })
-    "
+    :node-props="menuItemProps"
     placement="bottom-start"
     @select="selectContextAction"
     @clickoutside="closeContextMenu"
@@ -867,14 +1099,16 @@ onBeforeUnmount(() => {
       已处理 {{ deleteProgress }} / {{ deleteTargets.length }} 项
     </p>
     <template #action>
-      <NButton :disabled="deleting" @click="dismissDelete">取消</NButton>
-      <NButton
-        type="error"
-        :loading="deleting"
-        :disabled="working || loading"
-        @click="confirmDelete"
-        >{{ deleteMode === 'batch' && deleteFailures.length ? '重试删除' : '删除' }}</NButton
-      >
+      <div class="dialog-footer">
+        <NButton :disabled="deleting" @click="dismissDelete">取消</NButton>
+        <NButton
+          type="error"
+          :loading="deleting"
+          :disabled="working || loading"
+          @click="confirmDelete"
+          >{{ deleteMode === 'batch' && deleteFailures.length ? '重试删除' : '删除' }}</NButton
+        >
+      </div>
     </template>
   </NModal>
   <NModal
@@ -903,3 +1137,56 @@ onBeforeUnmount(() => {
     </div>
   </NModal>
 </template>
+
+<style scoped>
+.file-drop-warning {
+  margin-bottom: 16px;
+  padding: 12px;
+  border-radius: 8px;
+  color: var(--warning-text);
+  background: var(--warning-soft);
+  font-size: 12px;
+}
+.file-drop-warning-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.file-drop-warning details {
+  margin-top: 8px;
+}
+.file-drop-warning summary {
+  cursor: pointer;
+}
+.file-drop-warning pre {
+  margin: 8px 0 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.file-breadcrumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+  color: var(--muted);
+}
+.file-breadcrumbs button {
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 4px 0;
+}
+.file-directory-row {
+  cursor: pointer;
+}
+.file-checkbox-placeholder {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+}
+</style>

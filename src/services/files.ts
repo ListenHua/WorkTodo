@@ -7,8 +7,11 @@ import type { ImportProgress, ProjectFilesApi } from '../shared/files'
 const nativeApi: ProjectFilesApi = {
   list: (projectId) => invoke('files_list', { projectId }),
   scan: (projectId) => invoke('files_scan', { projectId }),
+  directories: (projectId) => invoke('files_directories', { projectId }),
+  createDirectory: (projectId, parent, name, bindingId) =>
+    invoke('files_create_directory', { projectId, parent, name, bindingId }),
   pick: () => invoke('files_pick'),
-  async importFile(projectId, source, requestId, onProgress) {
+  async importFile(projectId, source, requestId, onProgress, directory = '') {
     if (source.kind !== 'native') throw new Error('请通过桌面文件选择器或拖入文件添加')
     const channel = new Channel<ImportProgress>()
     channel.onmessage = onProgress
@@ -16,6 +19,7 @@ const nativeApi: ProjectFilesApi = {
       projectId,
       source: source.path,
       requestId,
+      directory,
       onProgress: channel,
     })
   },
@@ -26,6 +30,7 @@ const nativeApi: ProjectFilesApi = {
     return new Blob([buffer], { type: imageMime(file.name) })
   },
   open: (projectId, id, reveal) => invoke('files_open', { projectId, id, reveal }),
+  revealDirectory: (projectId, path) => invoke('files_reveal_directory', { projectId, path }),
 }
 export const filesApi = desktop
   ? nativeApi
