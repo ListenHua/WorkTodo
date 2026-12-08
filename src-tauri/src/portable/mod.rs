@@ -5,9 +5,9 @@ pub mod io;
 pub mod journal;
 pub mod location;
 pub mod projects;
+pub mod rebind;
 pub mod recovery;
 pub mod recovery_manager;
-pub mod rebind;
 pub mod transfer;
 use crate::{
     db,
@@ -188,7 +188,10 @@ pub(super) fn open_locked(
     };
     let binding = Binding {
         id: old
-            .filter(|b| (b.root == root || !b.root.exists()) && b.workspace_id == docs["config.json"]["workspaceId"])
+            .filter(|b| {
+                (b.root == root || !b.root.exists())
+                    && b.workspace_id == docs["config.json"]["workspaceId"]
+            })
             .map(|b| b.id)
             .unwrap_or_else(|| Uuid::new_v4().to_string()),
         workspace_id: documents::text(&docs["config.json"], "workspaceId")?.into(),

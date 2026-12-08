@@ -119,7 +119,8 @@ pub fn entries(db: &rusqlite::Connection) -> AppResult<Vec<Entry>> {
             None
         };
         let directory_merge = directory_merge.filter(|_| {
-            !io::read(&entry.path().join("config.json")).is_ok_and(|v| v["kind"] == "project" || v["kind"] == "workspace")
+            !io::read(&entry.path().join("config.json"))
+                .is_ok_and(|v| v["kind"] == "project" || v["kind"] == "workspace")
         });
         out.push(Entry {
             name,

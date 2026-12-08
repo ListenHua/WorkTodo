@@ -151,22 +151,40 @@ pub async fn workspace_select_root(
 }
 
 #[tauri::command]
-pub async fn workspace_rebind_root(app: AppHandle, state: State<'_, AppState>) -> AppResult<Option<WorkspaceStatus>> {
+pub async fn workspace_rebind_root(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Option<WorkspaceStatus>> {
     let picker = app.clone();
-    let selection = tauri::async_runtime::spawn_blocking(move || picker.dialog().file().set_title("重新绑定原工作目录").blocking_pick_folder()).await
-        .map_err(|_| AppError::new("WORKER_ERROR", "目录选择中断"))?;
-    let Some(selection) = selection else { return Ok(None) };
-    let target = selection.into_path().map_err(|_| AppError::new("INVALID_DIRECTORY", "目录无效"))?;
+    let selection = tauri::async_runtime::spawn_blocking(move || {
+        picker
+            .dialog()
+            .file()
+            .set_title("重新绑定原工作目录")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|_| AppError::new("WORKER_ERROR", "目录选择中断"))?;
+    let Some(selection) = selection else {
+        return Ok(None);
+    };
+    let target = selection
+        .into_path()
+        .map_err(|_| AppError::new("INVALID_DIRECTORY", "目录无效"))?;
     flush_capture_before_selection(&app).await?;
     let bootstrap = state.db_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = IO_LOCK.lock().map_err(|_| AppError::new("WORKER_ERROR", "目录操作暂不可用"))?;
+        let _guard = IO_LOCK
+            .lock()
+            .map_err(|_| AppError::new("WORKER_ERROR", "目录操作暂不可用"))?;
         let result = crate::portable::location::rebind(&bootstrap, &target)?;
         crate::desktop::reload_runtime(&app);
         let _ = app.emit("workspace-changed", ());
         let _ = app.emit("reminders-changed", ());
         Ok(Some(result))
-    }).await.map_err(|_| AppError::new("WORKER_ERROR", "重新绑定中断"))?
+    })
+    .await
+    .map_err(|_| AppError::new("WORKER_ERROR", "重新绑定中断"))?
 }
 
 #[tauri::command]
@@ -293,17 +311,30 @@ pub async fn files_scan(
 }
 
 #[tauri::command]
-pub async fn files_directories(state: State<'_, AppState>, project_id: String) -> AppResult<Vec<String>> {
-    blocking_read(state.db_path.clone(), move |db| services::files::directories(db, &project_id)).await
+pub async fn files_directories(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> AppResult<Vec<String>> {
+    blocking_read(state.db_path.clone(), move |db| {
+        services::files::directories(db, &project_id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub async fn files_create_directory(state: State<'_, AppState>, project_id: String, parent: String, name: String, binding_id: Option<String>) -> AppResult<String> {
+pub async fn files_create_directory(
+    state: State<'_, AppState>,
+    project_id: String,
+    parent: String,
+    name: String,
+    binding_id: Option<String>,
+) -> AppResult<String> {
     let bootstrap = state.db_path.clone();
     blocking(state.db_path.clone(), move |db| {
         crate::portable::require_binding(&bootstrap, binding_id.as_deref())?;
         services::files::create_directory(db, &project_id, &parent, &name)
-    }).await
+    })
+    .await
 }
 
 #[tauri::command]

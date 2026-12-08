@@ -239,7 +239,12 @@ pub fn hydrate(db: &mut Connection, root: &Path, docs: &Documents) -> AppResult<
     if prefs["desktop"].get("noteShortcut").is_none() {
         settings.as_object_mut().unwrap().remove("noteShortcut");
     }
-    for key in ["closeToTray", "notifications", "toggleShortcut", "noteShortcut"] {
+    for key in [
+        "closeToTray",
+        "notifications",
+        "toggleShortcut",
+        "noteShortcut",
+    ] {
         if let Some(v) = prefs["desktop"].get(key) {
             settings[key] = v.clone();
         }
@@ -775,7 +780,9 @@ pub fn export(db: &Connection, root: &Path, old: &Documents) -> AppResult<Docume
             &format!("{directory}/Files"),
             previous
         )?);
-        project["directories"] = json!(services::files::directory_paths(&root.join(&directory).join("Files"))?);
+        project["directories"] = json!(services::files::directory_paths(
+            &root.join(&directory).join("Files")
+        )?);
         project["tombstones"] = file_tombstones(previous, &project["files"])?;
         let project = envelope(previous, project);
         documents.insert(name, project);
