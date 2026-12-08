@@ -6,6 +6,7 @@ import { useWorkspaceStore } from '../stores/workspace'
 import { useUiStore } from '../stores/ui'
 import { useAppMessage } from '../composables/useAppMessage'
 import { useModalState } from '../composables/useModalState'
+import { useTrashDisintegration } from '../composables/useTrashDisintegration'
 import { errorMessage, localDate } from '../shared/domain'
 import type { TrashRequest } from '../shared/types'
 import { collectTrashItems, createTrashRequests, type TrashItem } from '../shared/trash'
@@ -53,7 +54,10 @@ const filtered = computed(() => {
       return (filters.sort === 'oldest' ? -time : time) || a.id.localeCompare(b.id)
     })
 })
-const initialLoading = computed(() => workspace.loading && !trash.value.length)
+const disintegration = useTrashDisintegration(filtered)
+const displayed = disintegration.items
+const page = ref<HTMLElement | null>(null)
+const initialLoading = computed(() => workspace.loading && !displayed.value.length)
 const readonly = computed(() => !!workspace.status.readOnly || !workspace.status.available)
 const selecting = ref(false)
 const selected = ref(new Set<string>())
@@ -72,6 +76,31 @@ const {
 } = useModalState<(TrashBatch & { title: string; description: string; button: string }) | null>(
   () => null,
 )
+let operationVersion = 0
+let finishConfirmationLeave: (() => void) | undefined
+function afterConfirmationLeave() {
+  clearConfirmation()
+  finishConfirmationLeave?.()
+}
+function waitForConfirmationLeave() {
+  if (!confirmation.value) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    // The timeout also covers interrupted overlay transitions (e.g. a hidden window).
+    const timeout = setTimeout(done, 700)
+    function done() {
+      clearTimeout(timeout)
+      finishConfirmationLeave = undefined
+      resolve()
+    }
+    finishConfirmationLeave = done
+  })
+}
+function cancelOperation() {
+  operationVersion++
+  finishConfirmationLeave?.()
+  disintegration.cancel()
+  busy.value = false
+}
 const operationError = ref('')
 const failures = ref<{ title: string; message: string }[]>([])
 const failureSummary = ref('')
@@ -178,6 +207,11 @@ async function execute(input: TrashBatch) {
   if (busy.value || readonly.value || (workspace.status.bindingId || 'unbound') !== input.bindingId)
     return
   busy.value = true
+  const version = ++operationVersion
+  const isCurrent = () =>
+    version === operationVersion && (workspace.status.bindingId || 'unbound') === input.bindingId
+  if (input.action === 'purge') disintegration.hold()
+  const succeededIds = new Set<string>()
   operationError.value = ''
   failures.value = []
   failureSummary.value = ''
@@ -186,10 +220,12 @@ async function execute(input: TrashBatch) {
   const failed: { title: string; message: string }[] = []
   try {
     for (const request of input.requests) {
-      if ((workspace.status.bindingId || 'unbound') !== input.bindingId) return
+      if (!isCurrent()) return
       try {
         const result = await workspace.manageTrash(request)
+        if (!isCurrent()) return
         succeeded += result.succeededIds.length
+        result.succeededIds.forEach((id) => succeededIds.add(`${request.kind || 'task'}:${id}`))
         failed.push(
           ...result.failed.map((failure) => ({
             title:
@@ -208,8 +244,17 @@ async function execute(input: TrashBatch) {
         )
       }
     }
-    if ((workspace.status.bindingId || 'unbound') !== input.bindingId) return
+    if (!isCurrent()) return
+    // Register before closing, including when the modal transition completes synchronously.
+    const confirmationLeft =
+      input.action === 'purge' && succeeded ? waitForConfirmationLeave() : Promise.resolve()
     closeConfirmation()
+    if (input.action === 'purge' && succeeded) {
+      await confirmationLeft
+      if (!isCurrent()) return
+      await disintegration.play(succeededIds, () => page.value?.focus({ preventScroll: true }))
+      if (!isCurrent()) return
+    }
     const verb = input.action === 'restore' ? '恢复' : '彻底删除'
     const kinds = new Set(input.requests.map((request) => request.kind))
     const label = kinds.size > 1 ? '内容' : kinds.has('note') ? '笔记' : '待办'
@@ -223,10 +268,13 @@ async function execute(input: TrashBatch) {
       selected.value = new Set()
     }
   } finally {
-    busy.value = false
+    if (version === operationVersion) {
+      disintegration.cancel()
+      busy.value = false
+    }
   }
 }
-watch(filtered, (tasks) => {
+watch(displayed, (tasks) => {
   const visible = new Set(tasks.map((task) => task.id))
   selected.value = new Set([...selected.value].filter((id) => visible.has(id)))
   closeContext()
@@ -234,6 +282,7 @@ watch(filtered, (tasks) => {
 watch(
   () => workspace.status.bindingId,
   () => {
+    cancelOperation()
     closeConfirmation()
     selecting.value = false
     selected.value = new Set()
@@ -255,6 +304,7 @@ onMounted(() => {
   window.addEventListener('blur', closeContext)
 })
 onBeforeUnmount(() => {
+  cancelOperation()
   document.removeEventListener('scroll', closeContext, true)
   window.removeEventListener('resize', closeContext)
   window.removeEventListener('blur', closeContext)
@@ -262,7 +312,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="trash-page" aria-label="回收站" :aria-busy="busy">
+  <section ref="page" class="trash-page" aria-label="回收站" :aria-busy="busy" tabindex="-1">
     <div class="trash-heading">
       <span class="muted" role="status">{{
         hasFilters ? `当前 ${filtered.length} 项，共 ${trash.length} 项` : `共 ${trash.length} 项`
@@ -382,8 +432,9 @@ onBeforeUnmount(() => {
     <div v-if="initialLoading" class="list-skeleton" aria-label="正在加载回收站">
       <NSkeleton v-for="n in 4" :key="n" text :height="44" />
     </div>
-    <TaskMasonry v-else-if="filtered.length" :tasks="filtered" v-slot="{ task }">
+    <TaskMasonry v-else-if="displayed.length" :tasks="displayed" v-slot="{ task }">
       <article
+        :ref="(element) => disintegration.setCard(task.id, element)"
         class="task-card task-row trash-card"
         :class="{ 'is-selected': selected.has(task.id), 'is-selecting': selecting }"
         :aria-label="task.title"
@@ -476,7 +527,7 @@ onBeforeUnmount(() => {
     />
     <NModal
       :show="confirmationVisible"
-      @after-leave="clearConfirmation"
+      @after-leave="afterConfirmationLeave"
       preset="card"
       :title="confirmation?.title"
       style="width: min(440px, calc(100vw - 32px))"
@@ -508,6 +559,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.trash-page:focus {
+  outline: none;
+}
 .trash-heading,
 .trash-actions {
   display: flex;
