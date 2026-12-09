@@ -1,30 +1,13 @@
 import type { GlobalThemeOverrides } from 'naive-ui'
 
-export type ThemeMode = 'light' | 'dark'
+import { createThemePalette, DEFAULT_THEME_COLOR, type ThemeMode } from './palette'
+export { DEFAULT_THEME_COLOR, normalizeThemeColor, themePresets } from './palette'
+export type { ThemeMode } from './palette'
+
 export const themeStorageKey = 'project-manage:theme'
-
-export const themeColors = {
-  primary: '#000000',
-  primaryHover: '#262626',
-  primaryPressed: '#000000',
-  primarySoft: '#F5F5F5',
-  primaryBorder: '#D4D4D4',
-} as const
-
-const darkThemeColors = {
-  primary: '#FFFFFF',
-  primaryHover: '#E5E5E5',
-  primaryPressed: '#D4D4D4',
-  primarySoft: '#262626',
-  primaryBorder: '#525252',
-} as const
 
 const sharedOverrides: GlobalThemeOverrides = {
   common: {
-    primaryColor: themeColors.primary,
-    primaryColorHover: themeColors.primaryHover,
-    primaryColorPressed: themeColors.primaryPressed,
-    primaryColorSuppl: themeColors.primaryHover,
     borderRadius: '7px',
     fontSize: '14px',
     fontFamily:
@@ -36,11 +19,6 @@ const sharedOverrides: GlobalThemeOverrides = {
     borderRadiusMedium: '7px',
     borderRadiusLarge: '7px',
     fontWeight: '400',
-    textColorPrimary: '#FFFFFF',
-    textColorHoverPrimary: '#FFFFFF',
-    textColorPressedPrimary: '#FFFFFF',
-    textColorFocusPrimary: '#FFFFFF',
-    textColorDisabledPrimary: '#FFFFFF',
   },
   Card: { borderRadius: '12px' },
   Scrollbar: {
@@ -51,10 +29,9 @@ const sharedOverrides: GlobalThemeOverrides = {
     colorHover: 'var(--scrollbar-thumb-hover)',
     railColor: 'transparent',
   },
-  Checkbox: { checkMarkColor: '#FFFFFF' },
 }
 
-export const themeOverrides: GlobalThemeOverrides = {
+const lightOverrides: GlobalThemeOverrides = {
   ...sharedOverrides,
   common: {
     ...sharedOverrides.common,
@@ -72,23 +49,10 @@ export const themeOverrides: GlobalThemeOverrides = {
   },
 }
 
-export const darkThemeOverrides: GlobalThemeOverrides = {
+const darkOverrides: GlobalThemeOverrides = {
   ...sharedOverrides,
-  Button: {
-    ...sharedOverrides.Button,
-    textColorPrimary: '#000000',
-    textColorHoverPrimary: '#000000',
-    textColorPressedPrimary: '#000000',
-    textColorFocusPrimary: '#000000',
-    textColorDisabledPrimary: '#000000',
-  },
-  Checkbox: { checkMarkColor: '#000000' },
   common: {
     ...sharedOverrides.common,
-    primaryColor: darkThemeColors.primary,
-    primaryColorHover: darkThemeColors.primaryHover,
-    primaryColorPressed: darkThemeColors.primaryPressed,
-    primaryColorSuppl: darkThemeColors.primaryHover,
     bodyColor: '#101010',
     cardColor: '#1A1A1A',
     modalColor: '#1A1A1A',
@@ -106,6 +70,86 @@ export const darkThemeOverrides: GlobalThemeOverrides = {
   },
 }
 
+export function createThemeOverrides(
+  mode: ThemeMode,
+  color = DEFAULT_THEME_COLOR,
+): GlobalThemeOverrides {
+  const neutral = mode === 'dark' ? darkOverrides : lightOverrides
+  const palette = createThemePalette(color, mode)
+  return {
+    ...neutral,
+    common: {
+      ...neutral.common,
+      primaryColor: palette.primary,
+      primaryColorHover: palette.hover,
+      primaryColorPressed: palette.pressed,
+      primaryColorSuppl: palette.hover,
+    },
+    Button: {
+      ...sharedOverrides.Button,
+      textColorPrimary: palette.contrast,
+      textColorHoverPrimary: palette.contrast,
+      textColorPressedPrimary: palette.contrast,
+      textColorFocusPrimary: palette.contrast,
+      textColorDisabledPrimary: palette.contrast,
+      textColorTextPrimary: palette.text,
+      textColorTextHoverPrimary: palette.textHover,
+      textColorTextPressedPrimary: palette.text,
+      textColorTextFocusPrimary: palette.textHover,
+      textColorGhostPrimary: palette.text,
+      textColorGhostHoverPrimary: palette.textHover,
+      textColorGhostPressedPrimary: palette.text,
+      textColorGhostFocusPrimary: palette.textHover,
+      borderPrimary: `1px solid ${palette.focus}`,
+      borderHoverPrimary: `1px solid ${palette.focus}`,
+      borderPressedPrimary: `1px solid ${palette.focus}`,
+      borderFocusPrimary: `1px solid ${palette.focus}`,
+    },
+    Checkbox: {
+      checkMarkColor: palette.contrast,
+      checkMarkColorDisabledChecked: palette.contrast,
+      borderChecked: `1px solid ${palette.focus}`,
+    },
+    Switch: { buttonColor: palette.contrast, textColor: palette.contrast },
+    Input: {
+      borderHover: `1px solid ${palette.focus}`,
+      borderFocus: `1px solid ${palette.focus}`,
+      caretColor: palette.text,
+    },
+    InternalSelection: {
+      borderHover: `1px solid ${palette.focus}`,
+      borderActive: `1px solid ${palette.focus}`,
+      borderFocus: `1px solid ${palette.focus}`,
+      caretColor: palette.text,
+    },
+    InternalSelectMenu: {
+      optionTextColorActive: palette.text,
+      optionColorActive: palette.soft,
+      optionColorActivePending: palette.softHover,
+    },
+    Dropdown: { optionTextColorActive: palette.text, optionTextColorChildActive: palette.text },
+    DatePicker: {
+      itemTextColorActive: palette.contrast,
+      itemTextColorCurrent: palette.text,
+      itemColorIncluded: palette.soft,
+    },
+    Radio: {
+      dotColorActive: palette.text,
+      buttonTextColorActive: palette.text,
+      buttonColorActive: palette.soft,
+      buttonBorderColorActive: palette.focus,
+    },
+    Tabs: {
+      tabTextColorActiveLine: palette.text,
+      tabTextColorHoverLine: palette.textHover,
+      tabTextColorActiveBar: palette.text,
+      tabTextColorHoverBar: palette.textHover,
+      tabTextColorActiveCard: palette.text,
+      tabTextColorHoverCard: palette.textHover,
+    },
+  }
+}
+
 export function readThemePreference(): ThemeMode | 'system' {
   try {
     const saved = window.localStorage.getItem(themeStorageKey)
@@ -116,19 +160,24 @@ export function readThemePreference(): ThemeMode | 'system' {
 }
 
 // Root variables also reach menus and modals teleported outside the app container.
-export function applyThemeVariables(mode: ThemeMode): void {
+export function applyThemeVariables(mode: ThemeMode, color = DEFAULT_THEME_COLOR): void {
   const root = document.documentElement
   root.classList.toggle('dark', mode === 'dark')
   root.dataset.theme = mode
   root.style.colorScheme = mode
-  const colors = mode === 'dark' ? darkThemeColors : themeColors
+  const colors = createThemePalette(color, mode)
   const variables = {
     '--accent': colors.primary,
-    '--accent-hover': colors.primaryHover,
-    '--accent-pressed': colors.primaryPressed,
-    '--accent-soft': colors.primarySoft,
-    '--accent-border': colors.primaryBorder,
-    '--accent-contrast': mode === 'dark' ? '#000000' : '#FFFFFF',
+    '--accent-hover': colors.hover,
+    '--accent-pressed': colors.pressed,
+    '--accent-soft': colors.soft,
+    '--accent-border': colors.border,
+    '--accent-soft-hover': colors.softHover,
+    '--accent-text': colors.text,
+    '--accent-text-hover': colors.textHover,
+    '--accent-focus': colors.focus,
+    '--accent-contrast': colors.contrast,
+    '--nav-active': colors.text,
   }
   for (const [key, value] of Object.entries(variables)) {
     root.style.setProperty(key, value)

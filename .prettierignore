@@ -22,3 +22,6 @@ scripts/tests/
 !/scripts/tests/
 /scripts/tests/*
 !/scripts/tests/updates.test.mjs
+
+# Theme palette and preference regression checks.
+!/scripts/tests/theme.test.mjs

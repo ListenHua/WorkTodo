@@ -55,3 +55,6 @@ release-downloads/
 /scripts/tests/*
 !/scripts/tests/updates.test.mjs
 !/src-tauri/src/updates/release/tests.rs
+
+# Theme palette and preference regression checks.
+!/scripts/tests/theme.test.mjs

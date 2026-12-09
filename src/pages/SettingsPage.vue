@@ -23,6 +23,7 @@ import { errorMessage } from '../shared/domain'
 import AppIcon from '../components/AppIcon.vue'
 import IconHint from '../components/IconHint.vue'
 import AboutSettings from '../components/AboutSettings.vue'
+import ThemeColorSettings from '../components/ThemeColorSettings.vue'
 import RecoveryDialog from '../components/RecoveryDialog.vue'
 import { useReleaseStore } from '../stores/release'
 import {
@@ -630,7 +631,7 @@ onUnmounted(() => {
       <section id="appearance-settings" class="panel settings-panel">
         <div class="panel-heading"><h2>外观</h2></div>
         <div class="setting-row">
-          <label>主题</label>
+          <label>明暗模式</label>
           <NSelect
             :value="theme.preference"
             :options="[
@@ -638,14 +639,18 @@ onUnmounted(() => {
               { label: '浅色', value: 'light' },
               { label: '深色', value: 'dark' },
             ]"
-            aria-label="主题偏好"
+            aria-label="明暗模式偏好"
             style="width: 214px"
             @update:value="setAppearance"
           >
             <template #arrow><AppIcon name="down" :size="16" /></template>
           </NSelect>
         </div>
-        <p v-if="theme.error" class="form-error" role="alert">{{ theme.error }}</p>
+        <ThemeColorSettings v-if="settingsTab === 'appearance'" />
+        <div v-if="theme.error" class="theme-settings-error" role="alert">
+          <p class="form-error">{{ theme.error }}</p>
+          <NButton size="small" @click="theme.retry">重试保存或读取</NButton>
+        </div>
       </section>
     </div>
     <div

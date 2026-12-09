@@ -365,7 +365,7 @@ function reset() {
   background: var(--border);
 }
 .task-filter-chip:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-focus);
   outline-offset: 2px;
 }
 @media (max-width: 1100px) {

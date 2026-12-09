@@ -3,6 +3,7 @@ import { desktop } from './api'
 
 type PreferenceKey =
   | 'appearance'
+  | 'theme_color'
   | 'capture_project'
   | 'capture_draft'
   | 'changelog_seen'
@@ -10,6 +11,7 @@ type PreferenceKey =
   | 'project_sort'
 const legacyKeys: Record<PreferenceKey, string> = {
   appearance: 'project-manage:theme',
+  theme_color: 'project-manage:theme-color',
   project_sort: 'project-manage:project-sort',
   capture_project: 'capture-project',
   strict_offline: 'project-manage:strict-offline',
@@ -28,7 +30,7 @@ export const preferences = {
     if (!desktop) return readBrowser(legacyKeys[key])
     const saved = await invoke<string | null>('preference_get', { key })
     if (saved !== null) return saved
-    if (key === 'changelog_seen' || key === 'project_sort') return null
+    if (key === 'changelog_seen' || key === 'project_sort' || key === 'theme_color') return null
     // Migrate only after a successful database read; leave the old copy on failure.
     const legacy = readBrowser(legacyKeys[key])
     if (legacy !== null) {

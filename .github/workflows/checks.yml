@@ -18,6 +18,8 @@ jobs:
       - run: pnpm version:check
       - run: pnpm format:check
       - run: pnpm check
+      - name: Test theme palettes and state
+        run: node --test scripts/tests/theme.test.mjs
   rust:
     strategy:
       matrix:
@@ -42,3 +44,5 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: pnpm rust:lint
       - run: pnpm rust:check
+      - name: Test portable theme preferences
+        run: node scripts/desktop.mjs cargo test --manifest-path src-tauri/Cargo.toml --locked theme_color_tests --lib

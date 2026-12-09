@@ -34,7 +34,7 @@ function shortcut(event: KeyboardEvent) {
 }
 </script>
 <template>
-  <form class="dialog-form" @submit.prevent="emit('submit')" @keydown="shortcut">
+  <form class="dialog-form note-form" @submit.prevent="emit('submit')" @keydown="shortcut">
     <NFormItem label="标题" :show-feedback="false"
       ><NInput
         v-model:value="form.title"
@@ -56,7 +56,9 @@ function shortcut(event: KeyboardEvent) {
       ><NInput
         v-model:value="form.content"
         type="textarea"
-        :autosize="{ minRows: 10, maxRows: 22 }"
+        class="note-content-input"
+        :rows="10"
+        :resizable="false"
         placeholder="写下笔记…"
         :disabled="busy || disabled"
         :input-props="{ 'aria-label': '笔记正文' }"
@@ -73,6 +75,28 @@ function shortcut(event: KeyboardEvent) {
   </form>
 </template>
 <style scoped>
+.note-form {
+  min-width: 0;
+  max-width: 100%;
+}
+.note-form > :deep(.n-form-item) {
+  min-width: 0;
+  flex-shrink: 0;
+}
+.note-form :deep(.n-form-item-blank),
+.note-form :deep(.n-input-wrapper),
+.note-form :deep(.n-input__textarea) {
+  min-width: 0;
+}
+.note-content-input {
+  width: 100%;
+  min-width: 0;
+  height: clamp(160px, 40dvh, 420px);
+}
+.note-content-input :deep(.n-input__textarea-el) {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
 .note-save-hint {
   flex: 1 1 160px;
   min-width: 0;

@@ -192,7 +192,7 @@ function onTabKeydown(event: KeyboardEvent, id: string) {
   min-width: 0;
 }
 .code-directory-tabs :deep(.n-tabs-tab:focus-visible) {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-focus);
   outline-offset: -2px;
 }
 </style>

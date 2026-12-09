@@ -41,7 +41,7 @@ input:focus-visible,
 textarea:focus-visible,
 select:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-focus);
   outline-offset: 4px;
 }
 /* Native focus heuristics can show a ring after Escape restores a mouse trigger.
@@ -297,7 +297,7 @@ h1 {
   padding: 14px 18px;
   border-radius: 10px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
 }
 .welcome-banner > .text-link {
@@ -310,13 +310,13 @@ h1 {
   align-items: center;
   gap: 6px;
   padding: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   background: transparent;
   border: 0;
   font-size: 12px;
 }
 .text-link:hover {
-  color: var(--accent-hover);
+  color: var(--accent-text-hover);
 }
 .text-link.subtle {
   color: var(--muted);
@@ -347,7 +347,7 @@ h1 {
   border-radius: 9px;
 }
 .metric-icon.primary {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 .metric-icon.amber,
@@ -436,7 +436,7 @@ h1 {
 .project-mini > strong {
   margin-left: auto;
   font-weight: 400;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 14px;
 }
 .error-banner {
@@ -482,11 +482,11 @@ h1 {
   flex-shrink: 0;
 }
 .task-checkbox:hover {
-  border-color: var(--accent);
+  border-color: var(--accent-focus);
 }
 .task-checkbox.checked {
   background: var(--accent);
-  border-color: var(--accent);
+  border-color: var(--accent-focus);
 }
 .task-text {
   min-width: 0;
@@ -613,7 +613,7 @@ h1 {
 .project-card.is-sortable:hover,
 .project-card.is-sortable:focus-visible {
   transform: none;
-  outline-color: var(--accent);
+  outline-color: var(--accent-focus);
 }
 .project-card.is-sortable h2 {
   padding-right: 0;
@@ -666,7 +666,7 @@ h1 {
 }
 .tag {
   display: inline-block;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
   font-size: 12px;
   border-radius: 4px;
@@ -718,12 +718,12 @@ h1 {
   color: var(--muted);
 }
 .project-card-footer strong {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
 .project-progress-label {
   font-size: 13px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .form-modal {
   width: min(480px, calc(100vw - 32px));
@@ -756,7 +756,7 @@ h1 {
   border-radius: 50%;
 }
 .color-options > button.selected {
-  outline: 1px solid var(--accent);
+  outline: 1px solid var(--accent-focus);
   outline-offset: 2px;
 }
 .folder-hint {
@@ -778,7 +778,7 @@ h1 {
   line-height: 1.8;
 }
 .form-error a {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .dialog-footer {
   display: flex;
@@ -966,7 +966,7 @@ h1 {
   line-height: 1.9;
 }
 .success-text {
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
   margin-top: 10px;
 }
@@ -1174,7 +1174,7 @@ h1 {
   white-space: nowrap;
 }
 .file-selection-count {
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
 }
 .file-checkbox {
@@ -1219,7 +1219,7 @@ h1 {
   border-radius: 8px;
 }
 .file-row:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-focus);
   outline-offset: -2px;
 }
 .file-row.file-selected {
@@ -1234,7 +1234,7 @@ h1 {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
   border-radius: 10px;
 }
@@ -1255,7 +1255,7 @@ h1 {
   white-space: nowrap;
 }
 button.file-name:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .file-meta {
   display: flex;
@@ -1284,7 +1284,7 @@ button.file-name:hover {
   justify-content: center;
   gap: 12px;
   border-radius: 12px;
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
   pointer-events: none;
 }
@@ -1313,7 +1313,7 @@ button.file-name:hover {
   display: inline-flex;
   gap: 6px;
   align-items: center;
-  color: var(--accent);
+  color: var(--accent-text);
   flex-shrink: 0;
 }
 .image-preview-modal {
@@ -1365,7 +1365,7 @@ button.file-name:hover {
   cursor: default;
 }
 .task-title:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .attachment-section {
   margin-top: 12px;
@@ -1569,7 +1569,7 @@ a.metric-card:focus-visible {
   background: var(--surface);
 }
 .settings-tabs [role='tab']:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-focus);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -1659,7 +1659,7 @@ a.metric-card:focus-visible {
   color: #c71d23;
 }
 .brand-letter {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
   font-size: 14px;
   font-weight: 600;
@@ -1755,7 +1755,7 @@ a.metric-card:focus-visible {
   padding: 0;
 }
 .project-link-entry:hover strong {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .project-link-info {
   display: grid;
@@ -1814,7 +1814,7 @@ a.metric-card:focus-visible {
 .link-icon-choice:hover,
 .link-icon-choice.selected {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .link-icon-choice.selected {
   box-shadow: inset 0 0 0 2px var(--accent);
@@ -2030,7 +2030,7 @@ a.metric-card:focus-visible {
 }
 .project-bookmark.marked,
 .project-bookmark:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .project-bookmark:disabled {
   cursor: wait;
@@ -2122,7 +2122,7 @@ a.metric-card:focus-visible {
 }
 .release-heading > span {
   font-size: 12px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .release-heading time,
 .release-history time {
@@ -2245,7 +2245,7 @@ a.metric-card:focus-visible {
 .project-tag-edit:focus-visible,
 .project-tag-remove:focus-visible,
 .tag-reuse-option:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-focus);
   outline-offset: 2px;
 }
 .tag-form-fields {
@@ -2307,7 +2307,7 @@ a.metric-card:focus-visible {
   background: var(--border);
 }
 .color-picker-trigger:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-focus);
   outline-offset: 2px;
 }
 .color-picker-trigger:disabled {
@@ -2424,4 +2424,16 @@ a.metric-card:focus-visible {
 }
 .update-dialog-actions {
   justify-content: space-between;
+}
+
+.theme-settings-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+.theme-settings-error .form-error {
+  margin: 0;
 }

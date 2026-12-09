@@ -100,15 +100,12 @@ defineEmits<{ action: [] }>()
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: #1677ff;
+  color: var(--accent-text);
   font: inherit;
   line-height: inherit;
   text-decoration: none;
   white-space: nowrap;
   pointer-events: auto;
-}
-.dark .empty-action {
-  color: #69b1ff;
 }
 .empty-action:hover:not(:disabled) {
   text-decoration: underline;

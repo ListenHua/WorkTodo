@@ -214,6 +214,15 @@ pub fn hydrate(db: &mut Connection, root: &Path, docs: &Documents) -> AppResult<
         "preference:appearance",
         prefs["appearance"].as_str().unwrap_or("system"),
     )?;
+    let theme_color = prefs["themeColor"]
+        .as_str()
+        .filter(|value| services::preferences::valid_theme_color(value))
+        .unwrap_or("#1677ff");
+    set(
+        &tx,
+        "preference:theme_color",
+        &theme_color.to_ascii_lowercase(),
+    )?;
     set(
         &tx,
         "preference:strict_offline",
@@ -271,6 +280,7 @@ pub fn hydrate(db: &mut Connection, root: &Path, docs: &Documents) -> AppResult<
             if !k.starts_with('_')
                 && ![
                     "preference:appearance",
+                    "preference:theme_color",
                     "preference:strict_offline",
                     "preference:changelog_seen",
                     "preference:capture_draft",
@@ -283,6 +293,7 @@ pub fn hydrate(db: &mut Connection, root: &Path, docs: &Documents) -> AppResult<
                         | "desktop_settings"
                         | "capture_draft"
                         | "appearance"
+                        | "theme_color"
                         | "strict_offline"
                         | "changelog_seen"
                         | "autostart_desired"
@@ -649,6 +660,7 @@ pub fn export(db: &Connection, root: &Path, old: &Documents) -> AppResult<Docume
         let stored = if matches!(
             key,
             "appearance"
+                | "theme_color"
                 | "strict_offline"
                 | "changelog_seen"
                 | "capture_draft"
@@ -670,6 +682,7 @@ pub fn export(db: &Connection, root: &Path, old: &Documents) -> AppResult<Docume
                 !k.starts_with('_')
                     && ![
                         "preference:appearance",
+                        "preference:theme_color",
                         "preference:strict_offline",
                         "preference:changelog_seen",
                         "preference:capture_draft",
@@ -681,6 +694,7 @@ pub fn export(db: &Connection, root: &Path, old: &Documents) -> AppResult<Docume
                         "storage_root"
                             | "desktop_settings"
                             | "appearance"
+                            | "theme_color"
                             | "capture_draft"
                             | "changelog_seen"
                             | "strict_offline"
@@ -691,7 +705,7 @@ pub fn export(db: &Connection, root: &Path, old: &Documents) -> AppResult<Docume
         })
         .map(|v| (v["key"].as_str().unwrap().to_owned(), v["value"].clone()))
         .collect::<serde_json::Map<_, _>>();
-    let mut preferences = json!({"appearance":get("appearance").unwrap_or("system"),"desktop":{"closeToTray":settings.close_to_tray,"notifications":settings.notifications,"toggleShortcut":settings.toggle_shortcut,"noteShortcut":settings.note_shortcut,"autostart":get("autostart_desired")==Some("true")},"capture":{"shortcut":settings.shortcut,"middleCapture":settings.middle_capture,"captureTrigger":settings.capture_trigger,"middleHoldMs":settings.middle_hold_ms},"network":{"strictOffline":get("strict_offline")==Some("true")},"extra":extra});
+    let mut preferences = json!({"appearance":get("appearance").unwrap_or("system"),"themeColor":get("theme_color").filter(|value| services::preferences::valid_theme_color(value)).unwrap_or("#1677ff"),"desktop":{"closeToTray":settings.close_to_tray,"notifications":settings.notifications,"toggleShortcut":settings.toggle_shortcut,"noteShortcut":settings.note_shortcut,"autostart":get("autostart_desired")==Some("true")},"capture":{"shortcut":settings.shortcut,"middleCapture":settings.middle_capture,"captureTrigger":settings.capture_trigger,"middleHoldMs":settings.middle_hold_ms},"network":{"strictOffline":get("strict_offline")==Some("true")},"extra":extra});
     if let Some(prior) = previous {
         for section in ["desktop", "capture", "network", "extra"] {
             preferences[section] = retain(
