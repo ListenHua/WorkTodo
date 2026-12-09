@@ -49,3 +49,9 @@ release-downloads/
 *.keystore
 *.jks
 *.sig
+
+# Update regression checks are required by desktop package CI.
+!/scripts/tests/
+/scripts/tests/*
+!/scripts/tests/updates.test.mjs
+!/src-tauri/src/updates/release/tests.rs

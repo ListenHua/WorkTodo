@@ -1,7 +1,7 @@
 {
   "name": "worktodo",
   "private": true,
-  "version": "0.0.8",
+  "version": "0.0.9",
   "type": "module",
   "packageManager": "pnpm@9.15.0",
   "engines": {
@@ -31,7 +31,8 @@
     "changelog:generate": "node scripts/version.mjs generate",
     "package:build": "node scripts/build-package.mjs",
     "release:check": "node scripts/release-check.mjs",
-    "release:stage": "node scripts/release-draft.mjs"
+    "release:stage": "node scripts/release-draft.mjs",
+    "test:updates": "node --test scripts/tests/updates.test.mjs && node scripts/desktop.mjs cargo test --manifest-path src-tauri/Cargo.toml --locked updates:: --lib"
   },
   "dependencies": {
     "@mingcute/vue": "3.1.0",

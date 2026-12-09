@@ -2,7 +2,7 @@
 
 WorkTodo 是面向 macOS 和 Windows 的本地项目与待办应用，无需账号。项目、待办、配置和附件保存在所选工作目录，SQLite 仅作为可重建的本机查询缓存。
 
-当前版本：**0.0.4**。完整更新内容见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本：**0.0.9**。完整更新内容见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 主要功能
 
@@ -93,7 +93,7 @@ macOS 的桌面开发命令通过 Cargo runner 生成并运行 `target/<构建�
 | `pnpm icons:generate`        | 生成应用图标、应用内标识与托盘图标 |
 | `pnpm build:mac`             | 构建当前架构的 macOS APP 和 DMG    |
 | `pnpm build:windows`         | 构建 Windows NSIS 安装器           |
-| `pnpm version:prepare 0.0.4` | 将未发布更新冻结为下一版本         |
+| `pnpm version:prepare 0.0.10` | 将未发布更新冻结为下一版本         |
 | `pnpm changelog:generate`    | 从 changelog.json 生成更新日志     |
 | `pnpm release:check`         | 运行发布前的格式、版本与编译检查   |
 
@@ -107,6 +107,20 @@ GitHub Release 仅提供以下四类附件，名称统一以 `WorkTodo` 开头�
 打开 DMG 后，将左侧 WorkTodo 应用拖至右侧“应用程序”文件夹，再从“应用程序”启动。Windows 压缩包解压后运行 `WorkTodo.exe`，需已安装 WebView2 Runtime。
 
 双平台构建工作流从同一提交生成安装包，并核对版本、源码提交、应用签名状态与文件哈希。构建报告、哈希和日志仅用于内部校验，更新说明填写在 Release 正文中。“关于”页面也可离线查看当前版本的更新日志。
+
+### 应用内版本检测与更新
+
+更新来源固定为 `ListenHua/WorkTodo` 的 GitHub Releases，无需额外服务器、访问令牌或更新清单附件。应用启动后在后台检查公开正式版本，自动检查结果在本机缓存 24 小时；“设置 → 关于 → 检查更新”会重新请求 GitHub，绕过缓存。只接受三段数字版本，不提示相同版本、降级、草稿或预发布版本。自动检查失败不弹出消息，手动检查会显示原因。
+
+发现新版本后，在应用内查看 Release 正文、下载当前系统和架构对应的安装包、查看下载进度或取消下载。下载后按 GitHub Release 附件的 `digest` 验证 SHA-256 和文件大小，打开前再次校验。安装包缺失或缺少有效校验信息时，只提供前往发布页的入口。失败和取消会清理本次下载的临时文件。
+
+- macOS 下载 `WorkTodo_<版本>_macos_<架构>.dmg`；打开镜像后，保存内容并退出 WorkTodo，再拖动新应用至“应用程序”替换旧版本。
+- Windows 下载 `WorkTodo_<版本>_windows_<架构>-setup.exe`；保存内容后打开安装器，按提示退出 WorkTodo 并完成安装。压缩包用户也可在发布页手动下载和解压新版本。
+- 安装需要用户确认和系统安装操作，不会自动退出应用或覆盖正在编辑的内容。
+- 严格离线开启时禁止检查更新、下载和打开在线发布页，并取消当前更新请求；已校验的本地安装包仍可打开。
+- Release 仍只发布现有四类安装包和应用压缩包，更新说明填写在 Release 正文中，不增加 JSON、签名或校验和附件。发布时保持安装包命名，并确认 GitHub API 中附件状态为 `uploaded`、`digest` 为 `sha256:…`。
+
+执行 `pnpm test:updates` 可验证版本比较、平台及架构选择、不可信下载地址、附件校验、取消状态和自动检查缓存；这些检查已纳入双平台打包 CI 和 `pnpm release:check`。需要真实下载验证时，可运行 `pnpm tauri cargo test --manifest-path src-tauri/Cargo.toml --locked live_github_metadata_download_and_checksum --lib -- --ignored --nocapture`，该命令只下载并校验公开安装包，不会打开或安装应用。
 
 macOS 原生图标使用黑底白色 Logo；应用内 Logo 随明暗主题切换并保持透明背景，托盘采用透明背景的实心白色标识。更改图标后需重新构建应用。
 

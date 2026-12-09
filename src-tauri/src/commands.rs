@@ -1224,6 +1224,9 @@ pub async fn preference_set(
         return Err(error);
     }
 
+    if changed_key == "strict_offline" && recovery_text == "true" {
+        app.state::<crate::updates::UpdateState>().cancel();
+    }
     let _ = app.emit("preference-changed", changed_key);
     Ok(())
 }

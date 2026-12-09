@@ -17,3 +17,8 @@ scripts/tests/
 **/__tests__/
 *.test.*
 *.spec.*
+
+# Format the update regression checks used by desktop package CI.
+!/scripts/tests/
+/scripts/tests/*
+!/scripts/tests/updates.test.mjs

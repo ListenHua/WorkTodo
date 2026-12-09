@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { NButton, NDrawer, NDrawerContent } from 'naive-ui'
+import { desktop } from '../services/api'
+import { useUpdateStore } from '../stores/update'
 import { useReleaseStore } from '../stores/release'
 import { useThemeStore } from '../stores/theme'
 import { compareReleaseVersions, releases, releaseCategoriesFor } from '../shared/releases'
@@ -9,6 +11,7 @@ import AppIcon from './AppIcon.vue'
 import EmptyState from './EmptyState.vue'
 
 const release = useReleaseStore()
+const update = useUpdateStore()
 const theme = useThemeStore()
 const message = useAppMessage()
 const showLogs = ref(false)
@@ -19,6 +22,11 @@ const history = computed(() =>
 watch(showLogs, (show) => {
   if (show) void release.markRead()
 })
+async function checkUpdate() {
+  const result = await update.check(true)
+  if (result === 'current') message.success('当前已是最新版本')
+  if (result === 'unpublished') message.info('暂时没有公开发布的正式版本')
+}
 async function copyInfo() {
   copying.value = true
   try {
@@ -48,7 +56,42 @@ async function copyInfo() {
         </p>
       </div>
     </div>
+    <div class="about-update" aria-label="版本更新">
+      <div>
+        <strong v-if="update.latest">新版本 v{{ update.latest.version }} 可用</strong>
+        <strong v-else-if="update.phase === 'checking'">正在检查更新…</strong>
+        <strong v-else-if="update.offline">严格离线已开启</strong>
+        <strong v-else-if="update.checked">{{
+          update.noPublishedRelease ? '暂无公开正式版本' : '当前已是最新版本'
+        }}</strong>
+        <strong v-else>应用更新</strong>
+        <p class="muted">
+          {{
+            desktop
+              ? '通过 GitHub Releases 获取新版本和安装包'
+              : '浏览器预览不支持检查和安装更新，请使用桌面应用'
+          }}
+        </p>
+      </div>
+      <div class="about-update-actions">
+        <NButton v-if="update.latest" type="primary" @click="update.dialogOpen = true">{{
+          update.downloaded ? '安装更新' : update.transferring ? '查看下载进度' : '查看更新'
+        }}</NButton>
+        <NButton
+          :disabled="!desktop || update.busy"
+          :loading="update.phase === 'checking'"
+          @click="checkUpdate"
+          >检查更新</NButton
+        >
+      </div>
+    </div>
+    <p v-if="update.error && !update.dialogOpen" class="form-error" role="alert">
+      {{ update.error }}
+    </p>
     <div class="about-actions">
+      <NButton :disabled="!desktop || update.busy" @click="update.openRelease()"
+        >GitHub 发布页</NButton
+      >
       <NButton @click="showLogs = true">
         更新日志<span
           v-if="release.unread"

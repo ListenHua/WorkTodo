@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { NConfigProvider, NGlobalStyle, NMessageProvider, zhCN, dateZhCN } from 'naive-ui'
@@ -11,15 +11,22 @@ import TaskDialog from './components/TaskDialog.vue'
 import NoteDialog from './components/NoteDialog.vue'
 import { useWorkspaceStore } from './stores/workspace'
 import { useReleaseStore } from './stores/release'
+import { useUpdateStore } from './stores/update'
+import UpdateDialog from './components/UpdateDialog.vue'
 const route = useRoute()
 const toolbarHeight = ref(0)
 const quick = computed(() => route.path === '/capture')
 const workspace = useWorkspaceStore()
 const theme = useThemeStore()
+const update = useUpdateStore()
 onMounted(() => {
   void workspace.refresh()
-  if (!quick.value) void useReleaseStore().initialize()
+  if (!quick.value) {
+    void useReleaseStore().initialize()
+    update.initialize()
+  }
 })
+onUnmounted(() => update.dispose())
 </script>
 
 <template>
@@ -44,6 +51,7 @@ onMounted(() => {
         ><RouterView
           :key="route.path === '/settings' ? 'settings' : workspace.status.bindingId || 'unbound'"
       /></AppShell>
+      <UpdateDialog v-if="!quick" />
       <ProjectDialog v-if="!quick" :key="`project-${workspace.status.bindingId}`" />
       <FolderProjectsDialog v-if="!quick" :key="`folders-${workspace.status.bindingId}`" />
       <NoteDialog v-if="!quick" :key="`note-${workspace.status.bindingId}`" />

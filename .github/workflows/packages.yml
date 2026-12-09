@@ -51,6 +51,8 @@ jobs:
         run: pnpm rust:check
       - name: Check native code
         run: pnpm rust:lint
+      - name: Test update checks and installer validation
+        run: pnpm test:updates
       - name: Build and verify internal test packages
         if: ${{ runner.os != 'macOS' || !inputs.sign_macos }}
         run: pnpm package:build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --no-sign --ci

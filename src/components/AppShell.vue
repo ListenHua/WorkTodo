@@ -12,6 +12,7 @@ import { NButton } from 'naive-ui'
 import { useWorkspaceStore } from '../stores/workspace'
 import { useUiStore } from '../stores/ui'
 import { useReleaseStore } from '../stores/release'
+import { useUpdateStore } from '../stores/update'
 import { useThemeStore } from '../stores/theme'
 import { useTaskFiltersStore } from '../stores/task-filters'
 import AppIcon from './AppIcon.vue'
@@ -31,6 +32,7 @@ const { rebinding, rebindWorkspace } = useWorkspaceRebind()
 const message = useAppMessage()
 const ui = useUiStore()
 const release = useReleaseStore()
+const update = useUpdateStore()
 const theme = useThemeStore()
 const taskFilters = useTaskFiltersStore()
 const route = useRoute()
@@ -373,6 +375,13 @@ onUnmounted(() => {
       <div id="page-toolbar" ref="toolbarHost" class="page-toolbar" />
       <div v-if="!workspace.desktop" class="preview-banner">
         <AppIcon name="info" :size="15" />浏览器预览：刷新后数据清空，不写入本地文件。
+      </div>
+      <div v-if="update.showBanner" class="app-update-banner" role="status" aria-live="polite">
+        <span>WorkTodo v{{ update.latest?.version }} 可更新</span>
+        <NButton size="small" @click="update.dialogOpen = true">{{
+          update.transferring ? '查看下载进度' : '查看更新'
+        }}</NButton>
+        <NButton size="small" text @click="update.dismiss()">稍后</NButton>
       </div>
       <main
         class="page-container"

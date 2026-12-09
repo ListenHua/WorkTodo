@@ -24,7 +24,7 @@ if (!pnpmEntry) {
   console.error('请通过 pnpm release:check 执行')
   process.exit(1)
 }
-for (const task of ['check', 'rust:fmt', 'rust:lint', 'rust:check']) {
+for (const task of ['check', 'rust:fmt', 'rust:lint', 'rust:check', 'test:updates']) {
   commands.push([pnpmEntry, task, ...(task === 'rust:fmt' ? ['--', '--check'] : [])])
 }
 for (const command of commands) {

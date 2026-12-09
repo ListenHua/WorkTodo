@@ -12,6 +12,7 @@ mod recovery_commands;
 mod services;
 mod shortcuts;
 mod tray;
+mod updates;
 
 use tauri::Manager;
 
@@ -28,6 +29,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .manage(desktop::DesktopState::default())
+        .manage(updates::UpdateState::default())
         .on_window_event(|window, event| {
             if window.label() == "main"
                 && matches!(
@@ -78,6 +80,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_version_info,
+            updates::updates_check,
+            updates::updates_download,
+            updates::updates_cancel,
+            updates::updates_open_installer,
+            updates::updates_open_release,
             commands::preference_get,
             commands::preference_set,
             commands::local_data_paths,
