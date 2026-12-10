@@ -23,4 +23,5 @@ export const updatesApi = {
   cancel: () => invoke<void>('updates_cancel'),
   openInstaller: () => invoke<void>('updates_open_installer'),
   openRelease: () => invoke<void>('updates_open_release'),
+  openBrowserDownload: () => invoke<void>('updates_open_browser_download'),
 }

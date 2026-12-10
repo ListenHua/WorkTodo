@@ -136,6 +136,16 @@ export const useUpdateStore = defineStore('update', () => {
       error.value = errorMessage(failure)
     }
   }
+  async function openBrowserDownload() {
+    if (!desktop || busy.value || !latest.value?.installer) return false
+    try {
+      await updatesApi.openBrowserDownload()
+      return true
+    } catch (failure) {
+      error.value = errorMessage(failure)
+      return false
+    }
+  }
   function dismiss() {
     dismissedVersion.value = latest.value?.version ?? ''
   }
@@ -170,6 +180,7 @@ export const useUpdateStore = defineStore('update', () => {
     cancel,
     openInstaller,
     openRelease,
+    openBrowserDownload,
     dismiss,
     initialize,
     dispose,

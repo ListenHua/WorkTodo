@@ -15,6 +15,11 @@ function size(bytes: number) {
 async function download() {
   if (await update.download()) message.success('更新安装包已下载并通过校验')
 }
+async function openBrowserDownload() {
+  if (await update.openBrowserDownload()) {
+    message.success('已在浏览器打开下载链接，请下载完成后手动安装')
+  }
+}
 async function openInstaller() {
   if (await update.openInstaller()) message.success(macos.value ? '安装镜像已打开' : '安装器已打开')
 }
@@ -72,9 +77,20 @@ async function openInstaller() {
       </template>
     </template>
     <p v-if="update.error" class="form-error" role="alert">{{ update.error }}</p>
+    <p v-if="update.error && update.latest?.installer" class="muted">
+      浏览器下载使用浏览器的网络与代理设置，下载完成后请手动安装。
+    </p>
     <template #footer>
       <div class="update-dialog-actions">
-        <NButton :disabled="update.busy" @click="update.openRelease()">GitHub 发布页</NButton>
+        <div>
+          <NButton :disabled="update.busy" @click="update.openRelease()">GitHub 发布页</NButton>
+          <NButton
+            v-if="update.latest?.installer && !update.downloaded"
+            :disabled="update.busy"
+            @click="openBrowserDownload"
+            >用浏览器下载</NButton
+          >
+        </div>
         <div>
           <NButton
             v-if="update.transferring"

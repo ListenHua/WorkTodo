@@ -1,4 +1,5 @@
 mod network;
+mod proxy;
 mod release;
 
 use crate::{
@@ -327,6 +328,29 @@ pub async fn updates_open_release(app: AppHandle, window: WebviewWindow) -> AppR
         app.opener()
             .open_url(RELEASES_URL, None::<&str>)
             .map_err(|_| AppError::new("UPDATE_OPEN", "无法打开发布页面，请检查默认浏览器"))
+    })
+    .await
+    .map_err(|_| worker_error())?
+}
+
+/// Open only the installer already validated from the fixed GitHub repository.
+/// The browser owns this download; it is never marked as locally verified here.
+#[tauri::command]
+pub async fn updates_open_browser_download(app: AppHandle, window: WebviewWindow) -> AppResult<()> {
+    main_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        require_online(&app)?;
+        let installer = app
+            .state::<UpdateState>()
+            .available
+            .lock()
+            .map_err(|_| worker_error())?
+            .as_ref()
+            .and_then(|release| release.installer.clone())
+            .ok_or_else(|| AppError::new("UPDATE_UNAVAILABLE", "请先检查更新并确认安装包可用"))?;
+        app.opener()
+            .open_url(&installer.url, None::<&str>)
+            .map_err(|_| AppError::new("UPDATE_OPEN", "无法打开下载链接，请检查默认浏览器"))
     })
     .await
     .map_err(|_| worker_error())?

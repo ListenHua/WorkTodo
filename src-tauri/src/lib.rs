@@ -85,6 +85,7 @@ pub fn run() {
             updates::updates_cancel,
             updates::updates_open_installer,
             updates::updates_open_release,
+            updates::updates_open_browser_download,
             commands::preference_get,
             commands::preference_set,
             commands::local_data_paths,

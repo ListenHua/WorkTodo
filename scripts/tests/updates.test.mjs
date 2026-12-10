@@ -40,6 +40,7 @@ beforeEach(() => {
   updatesApi.cancel = async () => {}
   updatesApi.openInstaller = async () => {}
   updatesApi.openRelease = async () => {}
+  updatesApi.openBrowserDownload = async () => {}
 })
 
 test('manual check opens release details and an up-to-date result clears stale downloads', async () => {
@@ -164,4 +165,43 @@ test('dismissing a release only hides its banner until a different release appea
   assert.equal(store.showBanner, false)
   store.latest = { ...latest(), version: '0.0.10' }
   assert.equal(store.showBanner, true)
+})
+
+test('browser fallback remains available after network failure and never marks a download as verified', async () => {
+  const store = useUpdateStore()
+  store.latest = latest()
+  updatesApi.download = async () => {
+    throw { code: 'UPDATE_PROXY', message: '请检查系统代理' }
+  }
+  assert.equal(await store.download(), false)
+  let opened = 0
+  updatesApi.openBrowserDownload = async () => {
+    opened++
+  }
+  assert.equal(await store.openBrowserDownload(), true)
+  assert.equal(opened, 1)
+  assert.equal(store.downloaded, false)
+  assert.equal(store.opened, false)
+  assert.equal(store.error, '请检查系统代理')
+  assert.equal(await store.openInstaller(), false)
+})
+
+test('browser download requires an available installer and reports opener failures', async () => {
+  const store = useUpdateStore()
+  let calls = 0
+  updatesApi.openBrowserDownload = async () => {
+    calls++
+    throw { code: 'UPDATE_OPEN', message: '无法打开下载链接' }
+  }
+  assert.equal(await store.openBrowserDownload(), false)
+  assert.equal(calls, 0)
+  store.latest = latest()
+  store.phase = 'checking'
+  assert.equal(await store.openBrowserDownload(), false)
+  assert.equal(calls, 0)
+  store.phase = 'idle'
+  assert.equal(await store.openBrowserDownload(), false)
+  assert.equal(calls, 1)
+  assert.equal(store.error, '无法打开下载链接')
+  assert.equal(store.downloaded, false)
 })
