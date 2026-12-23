@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import type { Component } from 'vue'
+import VideoIcon from '@mingcute/vue/core-regular/video'
+import MusicIcon from '@mingcute/vue/core-regular/music'
+import AttachmentIcon from '@mingcute/vue/core-regular/attachment'
 import SunIcon from '@mingcute/vue/core-regular/sun'
 import MoonIcon from '@mingcute/vue/core-regular/moon'
 import GridIcon from '@mingcute/vue/core-regular/layout-grid'
@@ -47,6 +50,9 @@ withDefaults(defineProps<{ name: string; size?: number; color?: string }>(), {
 
 const icons: Record<string, Component> = {
   sun: SunIcon,
+  video: VideoIcon,
+  audio: MusicIcon,
+  attachment: AttachmentIcon,
   moon: MoonIcon,
   grid: GridIcon,
   inbox: InboxIcon,

@@ -15,18 +15,26 @@ pub struct WorkNote {
     pub project_id: Option<String>,
     pub title: String,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<super::note_files::Attachment>,
     pub created_at: String,
     pub updated_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deleted_at: Option<String>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteInput {
+    pub draft_id: Option<String>,
     pub id: Option<String>,
     pub project_id: Option<String>,
     pub title: String,
     pub content: String,
+    pub format: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<super::note_files::Attachment>,
 }
 fn invalid(message: &str) -> AppError {
     AppError::new("INVALID_NOTE", message)
@@ -77,7 +85,14 @@ fn persist(db: &Connection, notes: &[WorkNote]) -> AppResult<()> {
     )?;
     Ok(())
 }
-pub fn save(db: &Connection, input: NoteInput) -> AppResult<WorkNote> {
+pub fn save(
+    bootstrap: &std::path::Path,
+    db: &mut Connection,
+    mut input: NoteInput,
+) -> AppResult<WorkNote> {
+    if !matches!(input.format.as_deref(), None | Some("text" | "markdown")) {
+        return Err(invalid("笔记格式无效"));
+    }
     let title = input.title.trim();
     if title.is_empty() || title.chars().count() > 200 {
         return Err(invalid("笔记标题需为 1–200 字"));
@@ -105,8 +120,22 @@ pub fn save(db: &Connection, input: NoteInput) -> AppResult<WorkNote> {
         return Err(invalid("笔记不存在或已删除"));
     }
     let now = Utc::now().to_rfc3339();
+    let id = input.id.unwrap_or_else(|| Uuid::new_v4().to_string());
+    input
+        .attachments
+        .retain(|a| input.content.contains(&format!("attachment://{}", a.id)));
+    super::note_files::commit(
+        db,
+        bootstrap,
+        input.draft_id.as_deref(),
+        &id,
+        input.project_id.as_deref().unwrap_or("__inbox__"),
+        &mut input.attachments,
+    )?;
     let note = WorkNote {
-        id: input.id.unwrap_or_else(|| Uuid::new_v4().to_string()),
+        id,
+        format: input.format,
+        attachments: input.attachments,
         project_id: input.project_id,
         title: title.into(),
         content: input.content,
@@ -188,6 +217,10 @@ mod tests {
         services,
     };
 
+    fn save(db: &mut Connection, input: NoteInput) -> AppResult<WorkNote> {
+        let path = std::path::PathBuf::from(db.path().unwrap());
+        super::save(&path, db, input)
+    }
     fn database() -> (tempfile::TempDir, Connection) {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("cache.db");
@@ -200,6 +233,7 @@ mod tests {
             project_id,
             title: title.into(),
             content: "工作记录\n下一步：继续验证".into(),
+            ..Default::default()
         }
     }
     fn project(db: &Connection) -> String {
@@ -209,24 +243,24 @@ mod tests {
     }
     #[test]
     fn note_edits_preserve_identity_and_validate_before_writing() {
-        let (_root, db) = database();
+        let (_root, mut db) = database();
         let project = project(&db);
-        let note = save(&db, input(None, Some(project.clone()), "  笔记  ")).unwrap();
+        let note = save(&mut db, input(None, Some(project.clone()), "  笔记  ")).unwrap();
         assert_eq!(note.title, "笔记");
         assert_eq!(
             list(&db).unwrap()[0].project_id.as_deref(),
             Some(project.as_str())
         );
-        assert!(save(&db, input(None, None, "   ")).is_err());
-        assert!(save(&db, input(None, None, &"字".repeat(201))).is_err());
-        assert!(save(&db, input(None, Some("missing".into()), "不可保存")).is_err());
+        assert!(save(&mut db, input(None, None, "   ")).is_err());
+        assert!(save(&mut db, input(None, None, &"字".repeat(201))).is_err());
+        assert!(save(&mut db, input(None, Some("missing".into()), "不可保存")).is_err());
         assert!(save(
-            &db,
+            &mut db,
             input(Some(Uuid::new_v4().to_string()), None, "已被删除")
         )
         .is_err());
         assert_eq!(list(&db).unwrap().len(), 1);
-        let updated = save(&db, input(Some(note.id.clone()), None, "修改后的笔记")).unwrap();
+        let updated = save(&mut db, input(Some(note.id.clone()), None, "修改后的笔记")).unwrap();
         assert_eq!(updated.id, note.id);
         assert_eq!(updated.created_at, note.created_at);
         assert!(updated.project_id.is_none());
@@ -236,13 +270,13 @@ mod tests {
         assert_eq!(deleted.content, updated.content);
         assert_eq!(deleted.updated_at, updated.updated_at);
         assert!(delete(&db, &note.id).is_err());
-        assert!(save(&db, input(Some(note.id), None, "旧表单不能重新创建")).is_err());
+        assert!(save(&mut db, input(Some(note.id), None, "旧表单不能重新创建")).is_err());
     }
     #[test]
     fn project_deletion_keeps_note_content_and_detaches_project() {
         let (_root, mut db) = database();
         let project = project(&db);
-        let note = save(&db, input(None, Some(project.clone()), "项目记录")).unwrap();
+        let note = save(&mut db, input(None, Some(project.clone()), "项目记录")).unwrap();
         services::projects::delete(&mut db, &project).unwrap();
         let notes = list(&db).unwrap();
         assert_eq!(notes.len(), 1);
@@ -258,8 +292,8 @@ mod tests {
     }
     #[test]
     fn portable_documents_restore_notes_and_keep_reminder_deletions() {
-        let (root, db) = database();
-        let note = save(&db, input(None, None, "可迁移笔记")).unwrap();
+        let (root, mut db) = database();
+        let note = save(&mut db, input(None, None, "可迁移笔记")).unwrap();
         let task = services::tasks::create(
             &db,
             CreateTask {
@@ -305,11 +339,11 @@ mod tests {
     }
     #[test]
     fn trash_operations_only_change_selected_deleted_notes() {
-        let (_root, db) = database();
+        let (_root, mut db) = database();
         let project = project(&db);
-        let first = save(&db, input(None, Some(project.clone()), "恢复笔记")).unwrap();
-        let second = save(&db, input(None, None, "保留在回收站")).unwrap();
-        let active = save(&db, input(None, None, "正常笔记")).unwrap();
+        let first = save(&mut db, input(None, Some(project.clone()), "恢复笔记")).unwrap();
+        let second = save(&mut db, input(None, None, "保留在回收站")).unwrap();
+        let active = save(&mut db, input(None, None, "正常笔记")).unwrap();
         delete(&db, &first.id).unwrap();
         delete(&db, &second.id).unwrap();
         let restored = manage_trash(
@@ -354,7 +388,7 @@ mod tests {
         assert_eq!(remaining.len(), 2);
         assert!(remaining.iter().all(|note| note.deleted_at.is_none()));
         assert!(save(
-            &db,
+            &mut db,
             input(Some(second.id), None, "彻底删除后旧表单不能重建")
         )
         .is_err());
@@ -363,7 +397,7 @@ mod tests {
     fn deleted_notes_survive_portable_reload_and_purge_does_not_resurrect_them() {
         let (root, mut db) = database();
         let project = project(&db);
-        let note = save(&db, input(None, Some(project.clone()), "可恢复笔记")).unwrap();
+        let note = save(&mut db, input(None, Some(project.clone()), "可恢复笔记")).unwrap();
         delete(&db, &note.id).unwrap();
         services::projects::delete(&mut db, &project).unwrap();
         let deleted_at = list(&db).unwrap()[0].deleted_at.clone();
@@ -399,8 +433,8 @@ mod tests {
     }
     #[test]
     fn legacy_notes_load_and_invalid_deleted_timestamp_is_never_overwritten() {
-        let (_root, db) = database();
-        let note = save(&db, input(None, None, "旧版本笔记")).unwrap();
+        let (_root, mut db) = database();
+        let note = save(&mut db, input(None, None, "旧版本笔记")).unwrap();
         let mut raw = serde_json::to_value(vec![note]).unwrap();
         raw[0].as_object_mut().unwrap().remove("deletedAt");
         db.execute(
@@ -426,10 +460,10 @@ mod tests {
     }
     #[test]
     fn corrupt_note_storage_is_never_overwritten() {
-        let (_root, db) = database();
+        let (_root, mut db) = database();
         db.execute("INSERT INTO settings(key,value) VALUES(?1,'broken')", [KEY])
             .unwrap();
-        assert!(save(&db, input(None, None, "不能覆盖原件")).is_err());
+        assert!(save(&mut db, input(None, None, "不能覆盖原件")).is_err());
         assert!(delete(&db, "missing").is_err());
         let raw: String = db
             .query_row("SELECT value FROM settings WHERE key=?1", [KEY], |row| {

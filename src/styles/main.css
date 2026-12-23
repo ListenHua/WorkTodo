@@ -1408,6 +1408,7 @@ button.file-name:hover {
   /* Naive UI mounts nested overlays on the modal root, inside its focus trap. */
   overflow: visible;
 }
+.note-modal > .n-card-content,
 .form-modal > .n-card__content {
   min-height: 0;
   overflow: auto;
@@ -1496,8 +1497,11 @@ a.metric-card:focus-visible {
   gap: 20px;
   padding: 16px 24px 24px;
 }
-.task-modal,
 .note-modal {
+  width: min(800px, calc(100vw - 32px));
+  max-height: 85dvh;
+}
+.task-modal {
   width: min(560px, calc(100vw - 32px));
   max-height: calc(100dvh - 48px);
 }
@@ -1598,8 +1602,7 @@ a.metric-card:focus-visible {
   .task-more {
     opacity: 1;
   }
-  .task-modal,
-  .note-modal {
+  .task-modal {
     max-height: calc(100dvh - 24px);
   }
 }

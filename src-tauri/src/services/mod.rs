@@ -20,4 +20,5 @@ pub mod terminal;
 
 pub mod custom_reminders;
 
+pub mod note_files;
 pub mod notes;

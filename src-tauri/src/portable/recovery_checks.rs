@@ -111,12 +111,14 @@ fn note_update_detects_intervening_changes_and_create_never_overwrites() {
     let f = fixture();
     let note = execute(&f.bootstrap, true, |db| {
         services::notes::save(
+            &f.bootstrap,
             db,
             services::notes::NoteInput {
                 id: None,
                 project_id: None,
                 title: "原笔记".into(),
                 content: "原正文".into(),
+                ..Default::default()
             },
         )
     })
@@ -136,12 +138,14 @@ fn note_update_detects_intervening_changes_and_create_never_overwrites() {
         .current_version;
     execute(&f.bootstrap, true, |db| {
         services::notes::save(
+            &f.bootstrap,
             db,
             services::notes::NoteInput {
                 id: Some(note.id.clone()),
                 project_id: None,
                 title: "较新的修改".into(),
                 content: "请勿覆盖".into(),
+                ..Default::default()
             },
         )
     })
@@ -750,4 +754,156 @@ fn startup_settings_uses_local_cache_without_rebinding_an_unavailable_workspace(
         "startup must not scan or rebind the workspace"
     );
     assert!(!f.root.exists());
+}
+
+#[test]
+fn markdown_draft_attachments_follow_note_and_survive_trash() {
+    let f = fixture();
+    let draft = Uuid::new_v4().to_string();
+    let project = project(&f);
+    let source = f.root.parent().unwrap().join("draft.json");
+    fs::write(&source, b"not a draft").unwrap();
+    let a = services::note_files::stage(&f.bootstrap, &draft, Some(&source), "draft.json", None)
+        .unwrap();
+    let b = services::note_files::stage(
+        &f.bootstrap,
+        &draft,
+        None,
+        "粘贴.png",
+        Some(b"screenshot".to_vec()),
+    )
+    .unwrap();
+    let contents = format!(
+        "## 记录\n[附件](attachment://{})\n![截图](attachment://{})",
+        a.id, b.id
+    );
+    let payload =
+        json!({"title":"笔记","content":contents,"format":"markdown","attachments":[a,b]});
+    let id = save_draft(
+        &f.bootstrap,
+        DraftInput {
+            id: draft,
+            kind: "note".into(),
+            binding_id: Some(f.binding.clone()),
+            record_id: None,
+            project_id: None,
+            original: Value::Null,
+            payload,
+        },
+    )
+    .unwrap();
+    let entries = list(&f.bootstrap).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].resources.len(), 2);
+    resolve(&f.bootstrap, input(&f, &id, "create")).unwrap();
+    let note = execute(&f.bootstrap, false, |db| services::notes::list(db))
+        .unwrap()
+        .remove(0);
+    assert_eq!(note.format.as_deref(), Some("markdown"));
+    assert_eq!(note.attachments.len(), 2);
+    let old = f
+        .root
+        .join(format!("Files/Notes/{}/Files/draft.json", note.id));
+    assert_eq!(fs::read(&old).unwrap(), b"not a draft");
+    let moved = execute(&f.bootstrap, true, |db| {
+        let mut input: services::notes::NoteInput = serde_json::from_value(json!(note)).unwrap();
+        input.project_id = Some(project.clone());
+        services::notes::save(&f.bootstrap, db, input)
+    })
+    .unwrap();
+    assert_eq!(note.content, moved.content);
+    assert!(old.exists());
+    assert_eq!(moved.attachments[1].id, b.id);
+    assert_ne!(moved.attachments[1].file_id, note.attachments[1].file_id);
+    execute(&f.bootstrap, true, |db| {
+        services::notes::delete(db, &note.id)
+    })
+    .unwrap();
+    execute(&f.bootstrap, false, |db| {
+        let deleted = services::notes::list(db)?.remove(0);
+        assert!(deleted.deleted_at.is_some());
+        let file = services::files::resolve(
+            db,
+            &project,
+            deleted.attachments[1].file_id.as_ref().unwrap(),
+        )?;
+        assert!(file.ends_with(format!("Notes/{}/Images/粘贴.png", note.id)));
+        assert_eq!(fs::read(file)?, b"screenshot");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn note_media_is_scoped_seekable_and_detaches_without_deleting_files() {
+    let f = fixture();
+    let draft = Uuid::new_v4().to_string();
+    let attachment = services::note_files::stage(
+        &f.bootstrap,
+        &draft,
+        None,
+        "demo.mp4",
+        Some(b"test video".to_vec()),
+    )
+    .unwrap();
+    let staged = services::note_files::staging(&f.bootstrap, &draft, &attachment.id)
+        .unwrap()
+        .join(&attachment.name);
+    let content = format!("[视频](attachment://{})", attachment.id);
+    let payload = json!({"title":"视频笔记","format":"markdown","draftId":draft,"content":content,"attachments":[attachment]});
+    save_draft(
+        &f.bootstrap,
+        DraftInput {
+            id: draft.clone(),
+            kind: "note".into(),
+            binding_id: Some(f.binding.clone()),
+            record_id: None,
+            project_id: None,
+            original: Value::Null,
+            payload: payload.clone(),
+        },
+    )
+    .unwrap();
+    let media = |path: &str, range: &str| {
+        crate::note_media::serve(
+            &f.bootstrap,
+            tauri::http::Request::builder()
+                .uri(format!("note-media://localhost/{path}"))
+                .header("Range", range)
+                .body(vec![])
+                .unwrap(),
+        )
+    };
+    let key = format!("{}~draft~{}~{}", f.binding, draft, attachment.id);
+    assert_eq!(media(&key, "bytes=0-1").unwrap().body(), b"te");
+    assert!(media(
+        &format!("other~draft~{}~{}", draft, attachment.id),
+        "bytes=0-1"
+    )
+    .is_err());
+    assert!(services::note_files::staging(&f.bootstrap, &draft, "../bad").is_err());
+    let save = |data: Value| {
+        execute(&f.bootstrap, true, |db| {
+            services::notes::save(&f.bootstrap, db, serde_json::from_value(data).unwrap())
+        })
+    };
+    let mut invalid = payload.clone();
+    invalid["attachments"][0]["sha256"] = json!("mismatch");
+    assert!(save(invalid).is_err());
+    assert!(staged.is_file());
+    let note = save(payload).unwrap();
+    finish_draft(&f.bootstrap, &draft).unwrap();
+    assert!(!staged.exists());
+    assert!(list(&f.bootstrap).unwrap().is_empty());
+    let file = note.attachments[0].file_id.as_ref().unwrap();
+    let key = format!("{}~__inbox__~{file}", f.binding);
+    let response = media(&key, "bytes=5-").unwrap();
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.headers()["Content-Type"], "video/mp4");
+    assert_eq!(response.body(), b"video");
+    assert_eq!(media(&key, "bytes=11-").unwrap().status(), 416);
+    let mut data = json!(note);
+    data["content"] = json!("删除附件引用");
+    assert!(save(data).unwrap().attachments.is_empty());
+    assert_eq!(media(&key, "bytes=-5").unwrap().body(), b"video");
 }

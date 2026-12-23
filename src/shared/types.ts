@@ -53,7 +53,20 @@ export interface Task {
   dueAt?: string | null
   deletedAt?: string | null
 }
-export interface WorkNote {
+export interface NoteAttachment {
+  id: string
+  name: string
+  size: number
+  kind: 'image' | 'video' | 'audio' | 'file'
+  fileId?: string
+  projectId?: string
+  sha256?: string
+}
+export interface NoteBody {
+  format?: 'markdown' | 'text'
+  attachments?: NoteAttachment[]
+}
+export interface WorkNote extends NoteBody {
   id: string
   projectId: string | null
   title: string
@@ -62,7 +75,8 @@ export interface WorkNote {
   updatedAt: string
   deletedAt?: string | null
 }
-export interface WorkNoteInput {
+export interface WorkNoteInput extends NoteBody {
+  draftId?: string
   id?: string
   projectId: string | null
   title: string

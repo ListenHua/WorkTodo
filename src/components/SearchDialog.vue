@@ -68,7 +68,7 @@ function choose(index: number) {
   ui.noteDialog = false
   ui.projectDialog = false
   if (result.kind === '待办') ui.editTask(result.value)
-  else if (result.kind === '笔记') ui.editNote(result.value)
+  else if (result.kind === '笔记') ui.viewNote(result.value)
   else void router.push({ path: '/projects', query: { project: result.value.id } })
 }
 function keyboard(event: KeyboardEvent) {

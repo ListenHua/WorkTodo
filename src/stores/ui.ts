@@ -7,12 +7,19 @@ export const useUiStore = defineStore('ui', () => {
   const editingNote = ref<WorkNote | null>(null)
   const noteDialog = ref(false)
   const defaultNoteProjectId = ref<string | null>(null)
+  const viewingNote = ref(false)
+  function viewNote(note: WorkNote) {
+    editNote(note)
+    viewingNote.value = true
+  }
   function newNote(projectId: string | null = null) {
+    viewingNote.value = false
     editingNote.value = null
     defaultNoteProjectId.value = projectId
     noteDialog.value = true
   }
   function editNote(note: WorkNote) {
+    viewingNote.value = false
     editingNote.value = note
     defaultNoteProjectId.value = null
     noteDialog.value = true
@@ -49,6 +56,8 @@ export const useUiStore = defineStore('ui', () => {
     defaultNoteProjectId,
     newNote,
     editNote,
+    viewNote,
+    viewingNote,
     projectDialog,
     folderProjectsDialog,
     taskDialog,

@@ -115,6 +115,11 @@ export function createFilesPreview(
       return 'removed'
     },
     async cancel() {},
+    async media(projectId, id) {
+      const entry = entries.get(id)
+      if (!entry || entry.record.projectId !== projectId) throw new Error('文件不存在')
+      return entry.file
+    },
     async preview(projectId, file) {
       await requireProject(projectId)
       const entry = entries.get(file.id)

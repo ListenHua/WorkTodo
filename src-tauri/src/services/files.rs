@@ -485,7 +485,7 @@ pub fn create_directory(
     relative_path(&folder(connection, project_id)?, &target)
 }
 
-fn validate_name(name: &str) -> AppResult<()> {
+pub(super) fn validate_name(name: &str) -> AppResult<()> {
     let stem = normalized(name).split('.').next().unwrap_or("").to_string();
     if name.is_empty()
         || name.starts_with(".project-manage-import-")

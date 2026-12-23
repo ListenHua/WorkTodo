@@ -338,11 +338,24 @@ pub async fn files_create_directory(
 }
 
 #[tauri::command]
-pub async fn files_pick(app: AppHandle) -> AppResult<Vec<String>> {
+pub async fn files_pick(app: AppHandle, filter: Option<String>) -> AppResult<Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_title("添加项目文件")
+        let dialog = app.dialog().file();
+        let dialog = match filter.as_deref() {
+            Some("image/*") => dialog
+                .set_title("插入图片")
+                .add_filter("图片", &["png", "jpg", "jpeg", "webp", "gif", "bmp"]),
+            Some("video/*,audio/*") => dialog.set_title("插入视频或音频").add_filter(
+                "视频和音频",
+                &[
+                    "mp4", "webm", "mov", "m4v", "ogv", "mkv", "avi", "mp3", "wav", "m4a", "ogg",
+                    "flac", "aac",
+                ],
+            ),
+            Some(_) => dialog.set_title("插入文件"),
+            None => dialog.set_title("添加项目文件"),
+        };
+        dialog
             .blocking_pick_files()
             .unwrap_or_default()
             .into_iter()
@@ -1710,9 +1723,10 @@ pub async fn notes_save(
     binding_id: String,
     input: services::notes::NoteInput,
 ) -> AppResult<services::notes::WorkNote> {
+    let bootstrap = state.db_path.clone();
     blocking(state.db_path.clone(), move |db| {
         check_workspace(db, &binding_id)?;
-        services::notes::save(db, input)
+        services::notes::save(&bootstrap, db, input)
     })
     .await
 }
@@ -1738,6 +1752,78 @@ pub async fn notes_manage_trash(
     blocking(state.db_path.clone(), move |db| {
         crate::portable::require_binding(&bootstrap, Some(&input.binding_id))?;
         services::notes::manage_trash(db, input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn notes_stage(
+    state: State<'_, AppState>,
+    binding_id: String,
+    draft_id: String,
+    source: String,
+) -> AppResult<services::note_files::Attachment> {
+    let bootstrap = state.db_path.clone();
+    let path = PathBuf::from(source);
+    blocking_read(state.db_path.clone(), move |db| {
+        check_workspace(db, &binding_id)?;
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| crate::portable::io::invalid("文件名无效"))?;
+        services::note_files::stage(&bootstrap, &draft_id, Some(&path), name, None)
+    })
+    .await
+}
+#[tauri::command]
+pub async fn notes_paste(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> AppResult<services::note_files::Attachment> {
+    let header = |key: &str| {
+        request
+            .headers()
+            .get(key)
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("")
+            .to_owned()
+    };
+    let binding = header("x-binding");
+    let draft = header("x-draft");
+    let extension = header("x-image");
+    let name = format!(
+        "截图-{}.{}",
+        chrono::Local::now().format("%Y%m%d-%H%M%S"),
+        extension
+    );
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(crate::portable::io::invalid("剪贴板图片无效"));
+    };
+    if services::files::image_mime(&name).is_none()
+        || bytes.len() as u64 > services::files::IMAGE_LIMIT
+    {
+        return Err(crate::portable::io::invalid("请粘贴 20 MB 以内的图片"));
+    }
+    let bytes = bytes.clone();
+    let bootstrap = state.db_path.clone();
+    blocking_read(state.db_path.clone(), move |db| {
+        check_workspace(db, &binding)?;
+        services::note_files::stage(&bootstrap, &draft, None, &name, Some(bytes))
+    })
+    .await
+}
+#[tauri::command]
+pub async fn notes_file_path(
+    state: State<'_, AppState>,
+    binding_id: String,
+    project_id: String,
+    id: String,
+) -> AppResult<String> {
+    blocking_read(state.db_path.clone(), move |db| {
+        check_workspace(db, &binding_id)?;
+        Ok(services::files::resolve(db, &project_id, &id)?
+            .to_string_lossy()
+            .into_owned())
     })
     .await
 }

@@ -10,7 +10,7 @@ const nativeApi: ProjectFilesApi = {
   directories: (projectId) => invoke('files_directories', { projectId }),
   createDirectory: (projectId, parent, name, bindingId) =>
     invoke('files_create_directory', { projectId, parent, name, bindingId }),
-  pick: () => invoke('files_pick'),
+  pick: (filter) => invoke('files_pick', { filter }),
   async importFile(projectId, source, requestId, onProgress, directory = '') {
     if (source.kind !== 'native') throw new Error('请通过桌面文件选择器或拖入文件添加')
     const channel = new Channel<ImportProgress>()

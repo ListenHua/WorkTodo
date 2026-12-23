@@ -49,6 +49,10 @@ export function createPreviewApi(): WorkspaceApi {
         updatedAt: now,
         deletedAt: null,
       }
+      if (input.attachments?.length) {
+        const { commitPreview } = await import('./note-files')
+        note.attachments = await commitPreview(note)
+      }
       if (previous) notes.splice(notes.indexOf(previous), 1, note)
       else notes.unshift(note)
       return { ...note }

@@ -93,7 +93,7 @@ function choose(index: number) {
   if (!item) return
   focused.value = false
   ui.search = ''
-  if (item.note) ui.editNote(item.note)
+  if (item.note) ui.viewNote(item.note)
   else if (item.task) ui.editTask(item.task)
   else void router.push({ path: '/projects', query: { project: item.projectId } })
 }

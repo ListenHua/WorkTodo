@@ -109,7 +109,8 @@ let dirtyEdit: {
 } | null = null
 let editChain: Promise<unknown> = Promise.resolve()
 function rawPayload() {
-  if (targetKind.value === 'note') return { ...note.value }
+  if (targetKind.value === 'note')
+    return { ...note.value, attachments: note.value.attachments?.map((a) => ({ ...a })) }
   const iso = (value: string) =>
     value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toISOString() : null
   return {
@@ -206,6 +207,9 @@ function initialize(entry: RecoveryEntry) {
   note.value = {
     title: String(entry.payload.title || ''),
     content: String(entry.payload.content ?? entry.payload.description ?? ''),
+    draftId: typeof entry.payload.draftId === 'string' ? entry.payload.draftId : undefined,
+    format: entry.payload.format === 'markdown' ? 'markdown' : 'text',
+    attachments: Array.isArray(entry.payload.attachments) ? entry.payload.attachments : [],
     projectId:
       sameWorkspace && noteProjects.value.some((p) => p.value === entry.projectId)
         ? entry.projectId
@@ -350,7 +354,7 @@ async function process(action: RecoveryResolution['action']) {
       else {
         const validation = validateWorkNote(note.value)
         if (validation) throw new Error(validation)
-        payload = { ...note.value }
+        payload = rawPayload()
       }
     }
     const result = await recoveryApi.resolve({

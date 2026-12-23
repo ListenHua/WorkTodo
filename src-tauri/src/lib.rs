@@ -6,6 +6,7 @@ mod menu;
 mod middle_capture;
 mod models;
 mod native_locale;
+mod note_media;
 mod notifications;
 mod portable;
 mod recovery_commands;
@@ -21,6 +22,21 @@ pub fn run() {
     native_locale::initialize();
     let context = tauri::generate_context!();
     tauri::Builder::default()
+        .register_asynchronous_uri_scheme_protocol("note-media", |ctx, request, responder| {
+            let path = ctx
+                .app_handle()
+                .state::<commands::AppState>()
+                .db_path
+                .clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(note_media::serve(&path, request).unwrap_or_else(|_| {
+                    tauri::http::Response::builder()
+                        .status(404)
+                        .body(vec![])
+                        .unwrap()
+                }));
+            });
+        })
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             desktop::show_main(app)
         }))
@@ -162,6 +178,9 @@ pub fn run() {
             commands::projects_copy_path,
             commands::notes_list,
             commands::notes_save,
+            commands::notes_stage,
+            commands::notes_paste,
+            commands::notes_file_path,
             commands::notes_delete,
             commands::notes_manage_trash,
             commands::tasks_list,

@@ -32,6 +32,7 @@ export function useRecoveryDraft(kind: 'task' | 'note', payload: () => Record<st
     next = null
     persisted = false
     failure = null
+    return session.id
   }
   function enqueue() {
     if (timer) clearTimeout(timer)
@@ -62,7 +63,9 @@ export function useRecoveryDraft(kind: 'task' | 'note', payload: () => Record<st
       const hasContent = ['title', 'description', 'content'].some(
         (key) => typeof data[key] === 'string' && (data[key] as string).trim(),
       )
-      if (value === baseline || !hasContent) {
+      const hasAttachments =
+        kind === 'note' && Array.isArray(data.attachments) && data.attachments.length > 0
+      if (value === baseline || (!hasContent && !hasAttachments)) {
         next = null
         if (timer) clearTimeout(timer)
         const id = session.id

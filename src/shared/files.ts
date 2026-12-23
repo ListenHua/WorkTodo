@@ -34,7 +34,7 @@ export interface ProjectFilesApi {
     name: string,
     bindingId: string | null,
   ): Promise<string>
-  pick(): Promise<string[]>
+  pick(filter?: string): Promise<string[]>
   importFile(
     projectId: string,
     source: FileSource,
@@ -45,6 +45,7 @@ export interface ProjectFilesApi {
   copy?(projectId: string, id: string, target: string): Promise<ProjectFile>
   cancel(requestId: string): Promise<void>
   remove(projectId: string, id: string): Promise<'recycled' | 'removed'>
+  media?(projectId: string, id: string): Promise<File>
   preview(projectId: string, file: ProjectFile): Promise<Blob>
   open(projectId: string, id: string, reveal: boolean): Promise<void>
   revealDirectory(projectId: string, path: string): Promise<void>

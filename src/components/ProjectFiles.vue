@@ -13,12 +13,14 @@ import { listenFileDrop } from '../services/file-drop'
 import { errorMessage } from '../shared/domain'
 import { canPreviewFile, formatFileSize, sourceName } from '../shared/files'
 import type { FileSource, ProjectFile, ProjectDirectory, ProjectFileEntry } from '../shared/files'
+import { useUiStore } from '../stores/ui'
 import { useWorkspaceStore } from '../stores/workspace'
 import AppIcon from './AppIcon.vue'
 import EmptyState from './EmptyState.vue'
 
 const props = defineProps<{ projectId: string }>()
 const workspace = useWorkspaceStore()
+const ui = useUiStore()
 const message = useAppMessage()
 const files = ref<ProjectFile[]>([])
 const directories = ref<string[]>([])
@@ -623,7 +625,7 @@ async function initializeFileDrop() {
   try {
     const stop = await listenFileDrop((payload) => {
       if (disposed) return
-      if (payload.type === 'leave') {
+      if (ui.noteDialog || payload.type === 'leave') {
         dragging.value = false
         return
       }

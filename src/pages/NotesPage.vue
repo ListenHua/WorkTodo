@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { noteSummary, attachmentCounts } from '../shared/markdown'
 import { menuItemProps } from '../shared/menu'
 import { NButton, NDropdown, NModal, NSelect, NSkeleton } from 'naive-ui'
 import { useWorkspaceStore } from '../stores/workspace'
@@ -32,6 +33,13 @@ const filtered = computed(() => {
       `${note.title} ${note.content}`.toLocaleLowerCase().includes(query),
   )
 })
+const cards = computed(() =>
+  filtered.value.map((note) => ({
+    note,
+    summary: noteSummary(note),
+    counts: attachmentCounts(note),
+  })),
+)
 const hasFilters = computed(() => !!ui.search.trim() || (!props.projectId && !!projectFilter.value))
 const {
   show: showDelete,
@@ -176,11 +184,11 @@ function emptyAction() {
     </div>
     <div v-else-if="filtered.length" class="notes-grid">
       <article
-        v-for="note in filtered"
+        v-for="{ note, summary, counts } in cards"
         :key="note.id"
         class="note-card"
         :data-note-id="note.id"
-        tabindex="0"
+        @click="ui.viewNote(note)"
         :aria-label="`笔记 ${note.title}`"
         @contextmenu="showContextMenu($event, note)"
         @keydown.shift.f10="showContextMenu($event, note)"
@@ -190,8 +198,8 @@ function emptyAction() {
           <button
             type="button"
             class="text-button note-title"
-            :aria-label="`编辑笔记 ${note.title}`"
-            @click="ui.editNote(note)"
+            :aria-label="`查看笔记 ${note.title}`"
+            @click.stop="ui.viewNote(note)"
           >
             {{ note.title }}
           </button>
@@ -200,25 +208,24 @@ function emptyAction() {
             class="icon-button"
             :aria-label="`更多操作 ${note.title}`"
             :disabled="!canWrite || deleting"
-            @click="showContextMenu($event, note)"
+            @click.stop="showContextMenu($event, note)"
           >
             <AppIcon name="more" :size="20" />
           </button>
         </div>
-        <button
-          v-if="note.content.trim()"
-          type="button"
-          class="note-content"
-          :aria-label="`查看笔记 ${note.title}`"
-          @click="ui.editNote(note)"
-        >
-          {{ note.content }}
-        </button>
+        <div v-if="summary" class="note-content">{{ summary }}</div>
+        <div v-if="counts.length" class="note-counts muted">
+          <span v-for="item in counts" :key="item.kind" :aria-label="`${item.label} ${item.count}`"
+            ><AppIcon :name="item.kind === 'file' ? 'attachment' : item.kind" :size="15" />{{
+              item.count
+            }}</span
+          >
+        </div>
         <div class="note-metadata muted">
           <span v-if="note.projectId"
-            ><AppIcon name="folder" :size="14" />{{
+            ><AppIcon name="folder" :size="14" /><span>{{
               workspace.projects.find((p) => p.id === note.projectId)?.name
-            }}</span
+            }}</span></span
           ><time :datetime="note.updatedAt">{{
             new Date(note.updatedAt).toLocaleString('zh-CN')
           }}</time>
@@ -292,8 +299,15 @@ function emptyAction() {
 .note-card {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 20px;
+  max-height: 260px;
+  box-sizing: border-box;
+  cursor: pointer;
+  gap: 10px;
+  padding: 16px 18px;
+  transition: box-shadow 0.15s;
+  &:hover {
+    box-shadow: inset 0 0 0 1px var(--accent-border);
+  }
   border-radius: 10px;
   background: var(--surface);
   min-width: 0;
@@ -304,6 +318,11 @@ function emptyAction() {
   gap: 12px;
 }
 .note-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.45;
   flex: 1;
   min-width: 0;
   font-weight: 600;
@@ -315,29 +334,41 @@ function emptyAction() {
 }
 .note-content {
   display: -webkit-box;
-  -webkit-line-clamp: 7;
+  -webkit-line-clamp: 5;
+  font-size: 14px;
   -webkit-box-orient: vertical;
   overflow: hidden;
   border: 0;
   padding: 0;
   background: transparent;
   color: var(--text);
-  font: inherit;
+
   white-space: pre-wrap;
   text-align: left;
-  line-height: 1.8;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.note-metadata {
+.note-metadata,
+.note-counts {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: 12px;
+  align-items: center;
+  white-space: nowrap;
   font-size: 12px;
+  flex-shrink: 0;
 }
-.note-metadata > span {
+.note-metadata > span,
+.note-counts > span {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.note-metadata > span > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.note-metadata time {
+  margin-left: auto;
 }
 </style>

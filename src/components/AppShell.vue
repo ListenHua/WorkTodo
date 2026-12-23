@@ -127,6 +127,7 @@ function keyboard(event: KeyboardEvent) {
   if (event.isComposing || event.repeat || event.defaultPrevented) return
   if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
     event.preventDefault()
+    if (ui.noteDialog) return
     searchDialog.value = true
     return
   }

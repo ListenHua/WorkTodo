@@ -221,6 +221,11 @@ fn scan_pending(bootstrap: &Path, normalize_loose: bool) -> AppResult<Vec<Loaded
                 continue;
             }
             if metadata.is_dir() {
+                // User attachments named draft.json are not recovery manifests.
+                if depth == 2 && dir.starts_with(root.join("items")) && child.file_name() == "files"
+                {
+                    continue;
+                }
                 walk(root, &child.path(), names, depth + 1)?;
             } else if child.file_name().to_string_lossy().ends_with("draft.json") {
                 names.push(
@@ -582,15 +587,46 @@ pub fn count(bootstrap: &Path) -> AppResult<usize> {
         .filter(|i| i.status == "pending")
         .count())
 }
-pub fn save_draft(bootstrap: &Path, input: DraftInput) -> AppResult<String> {
+pub fn save_draft(bootstrap: &Path, mut input: DraftInput) -> AppResult<String> {
     Uuid::parse_str(&input.id).map_err(|_| io::invalid("草稿标识无效"))?;
     if !matches!(input.kind.as_str(), "task" | "note")
         || serde_json::to_vec(&input.payload).map_or(true, |v| v.len() > 1024 * 1024)
     {
         return Err(io::invalid("暂存内容类型或大小无效"));
     }
+    let mut resources = vec![];
+    if input.kind == "note" {
+        if !input.payload.is_object() {
+            return Err(io::invalid("笔记草稿内容无效"));
+        }
+        if input.payload["attachments"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+        {
+            input.payload["draftId"] = json!(input.id);
+        }
+        for item in input.payload["attachments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| a["fileId"].is_null())
+        {
+            let id = item["id"].as_str().unwrap_or("");
+            let name = item["name"].as_str().unwrap_or("");
+            if name.contains('/') {
+                return Err(io::invalid("无效的笔记附件名称"));
+            }
+            let dir = services::note_files::staging(bootstrap, &input.id, id)?;
+            if !io::path(&dir, name)?.is_file() {
+                return Err(io::invalid("笔记附件尚未暂存"));
+            }
+            resources.push(
+                json!({"path":format!("files/{id}/{name}"),"name":name,"sha256":item["sha256"]}),
+            );
+        }
+    }
     let relative = format!("items/{}/draft.json", input.id);
-    let record = json!({"formatVersion":2,"kind":"pendingContent","id":input.id,"contentType":input.kind,"source":"editor","savedAt":chrono::Utc::now().to_rfc3339(),"reason":"编辑内容尚未保存","bindingId":input.binding_id,"projectId":input.project_id,"recordId":input.record_id,"payload":input.payload,"original":input.original,"resources":[]});
+    let record = json!({"formatVersion":2,"kind":"pendingContent","id":input.id,"contentType":input.kind,"source":"editor","savedAt":chrono::Utc::now().to_rfc3339(),"reason":"编辑内容尚未保存","bindingId":input.binding_id,"projectId":input.project_id,"recordId":input.record_id,"payload":input.payload,"original":input.original,"resources":resources});
     let path = io::path(&local(bootstrap, "recovery"), &relative)?;
     io::write(&path, &record)?;
     Ok(key(&relative, &record))
@@ -746,6 +782,11 @@ pub fn finish_draft(bootstrap: &Path, draft_id: &str) -> AppResult<()> {
         path.parent().unwrap(),
         "pending",
     );
+    // Successful editor saves already have a verified copy in Files/Notes.
+    // Only explicit recovery actions need to archive the original media.
+    if item.entry.kind == "note" && item.entry.source == "editor" && !item.files.is_empty() {
+        return discard(bootstrap, &item);
+    }
     archive(bootstrap, &item, "saved")
 }
 pub fn preview(bootstrap: &Path, id: &str, index: usize) -> AppResult<Vec<u8>> {
@@ -868,9 +909,6 @@ pub fn resolve(bootstrap: &Path, input: ResolveInput) -> AppResult<String> {
                 .to_string()
             }
             "note" => {
-                if !item.files.is_empty() {
-                    return Err(io::invalid("带附件的内容请恢复为待办"));
-                }
                 let mut note_input: services::notes::NoteInput =
                     serde_json::from_value(payload.clone())
                         .map_err(|_| io::invalid("笔记内容无效"))?;
@@ -898,7 +936,13 @@ pub fn resolve(bootstrap: &Path, input: ResolveInput) -> AppResult<String> {
                     }
                     note_input.id = Some(id.into());
                 }
-                services::notes::save(db, note_input)?;
+                note_input.draft_id = item.record["id"].as_str().map(String::from);
+                if item.entry.binding_id != input.binding_id
+                    && note_input.attachments.iter().any(|a| a.file_id.is_some())
+                {
+                    return Err(io::invalid("包含原项目文件的笔记请在原工作目录恢复"));
+                }
+                services::notes::save(bootstrap, db, note_input)?;
                 if input.action == "update" {
                     "笔记已更新"
                 } else {
